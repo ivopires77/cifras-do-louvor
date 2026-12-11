@@ -388,13 +388,15 @@ function viewSong(id, q) {
     if (item) item.tp = v; else song.tp = v;
     saveDB();
   };
+  const getCapo = () => (item ? item.capo : song.capo) || 0;
+  const setCapo = v => { if (item) item.capo = v; else song.capo = v; saveDB(); };
 
   setShell({
     title: song.title, back, songMode: true,
     actions: `<button class="icon-btn" id="printBtn" title="Salvar PDF / imprimir">📄</button>
       <a class="icon-btn" href="#/edit/${song.id}" title="Editar">✏️</a>`,
   });
-  $('#printBtn').onclick = () => printHTML(songPrintHTML(song, getSemis(), prefs.showChords));
+  $('#printBtn').onclick = () => printHTML(songPrintHTML(song, getSemis(), prefs.showChords, '', getCapo()));
 
   view.innerHTML = `
     <div class="song-head">
@@ -437,6 +439,10 @@ function viewSong(id, q) {
           : `<span class="lbl" id="semiLbl">Tom</span>`}
         <button class="icon-btn" data-act="up" aria-label="Meio tom acima">+</button>
       </div>
+      <div class="group" title="Capotraste">
+        <span class="lbl">Capo</span>
+        <select class="key" id="capoSel" aria-label="Capotraste"></select>
+      </div>
       <div class="group" title="Tamanho da letra">
         <button class="icon-btn" data-act="smaller" aria-label="Diminuir letra">A−</button>
         <button class="icon-btn" data-act="bigger" aria-label="Aumentar letra">A+</button>
@@ -461,15 +467,27 @@ function viewSong(id, q) {
 
   const draw = () => {
     const semis = getSemis();
+    const capo = getCapo();
     const flats = useFlats(song, semis);
-    $('#songBody').innerHTML = renderSong(song.content, semis, flats, prefs.showChords);
+    const shapeFlats = useFlats(song, semis - capo);
+    // com capotraste, os acordes mostrados são as "formas" (tom real − casas do capo)
+    $('#songBody').innerHTML = renderSong(song.content, semis - capo, shapeFlats, prefs.showChords);
     const sel = $('#keySel');
     if (sel) sel.value = String(semis);
     const lbl = $('#semiLbl');
     if (lbl) lbl.textContent = semis ? (semis > 0 ? '+' : '') + semis : 'Tom';
+    const capoSel = $('#capoSel');
+    capoSel.innerHTML = Array.from({ length: 10 }, (_, c) => {
+      const shape = song.key && c ? ` · ${esc(transposeKey(song.key, semis - c, useFlats(song, semis - c)))}` : '';
+      return `<option value="${c}">${c ? c + 'ª casa' + shape : 'Sem'}</option>`;
+    }).join('');
+    capoSel.value = String(capo);
+    capoSel.classList.toggle('on-capo', capo > 0);
+    const realKey = song.key ? transposeKey(song.key, semis, flats) : '';
     $('#keyInfo').innerHTML = song.key
-      ? (semis ? `Tom: <b>${esc(transposeKey(song.key, semis, flats))}</b> <span class="small">(original ${esc(song.key)})</span>` : `Tom: <b>${esc(song.key)}</b>`)
-      : '';
+      ? `Tom: <b>${esc(realKey)}</b>` + (semis ? ` <span class="small">(original ${esc(song.key)})</span>` : '')
+        + (capo ? ` · <b>Capo ${capo}</b> <span class="small">(formas de ${esc(transposeKey(song.key, semis - capo, shapeFlats))})</span>` : '')
+      : (capo ? `<b>Capo ${capo}</b>` : '');
     $('#chordsBtn').classList.toggle('on', prefs.showChords);
     $('#speedLbl').textContent = prefs.scrollSpeed;
     $('#bpmInfo').textContent = song.bpm ? `♩ ${song.bpm} BPM` : '';
@@ -492,6 +510,7 @@ function viewSong(id, q) {
   };
   const saveBpm = () => { song.bpm = String(metro.bpm); song.sig = metro.beats; saveDB(); $('#bpmInfo').textContent = `♩ ${song.bpm} BPM`; };
   $('#sigSel').onchange = e => { metro.beats = Number(e.target.value); saveBpm(); drawMetro(); };
+  $('#capoSel').onchange = e => { setCapo(Number(e.target.value)); draw(); };
 
   controls.addEventListener('click', e => {
     const b = e.target.closest('[data-act]');
@@ -585,14 +604,16 @@ function printHTML(html) {
   window.addEventListener('afterprint', done);
   setTimeout(() => window.print(), 50);
 }
-function songPrintHTML(s, tp, showChords, prefix = '') {
+function songPrintHTML(s, tp, showChords, prefix = '', capo = 0) {
   const flats = useFlats(s, tp);
+  const shapeFlats = useFlats(s, tp - capo);
   const key = s.key ? transposeKey(s.key, tp, flats) : '';
+  const capoTxt = capo ? `<span><b>Capo ${capo}</b>${s.key ? ` (formas de ${esc(transposeKey(s.key, tp - capo, shapeFlats))})` : ''}</span>` : '';
   return `<section class="p-song">
     <div class="song-head"><h2>${prefix}${esc(s.title)}</h2>
-      <div class="meta">${s.artist ? `<span>${esc(s.artist)}</span>` : ''}${key ? `<span>Tom: <b>${esc(key)}</b></span>` : ''}${s.bpm ? `<span>♩ ${esc(s.bpm)} BPM</span>` : ''}</div>
+      <div class="meta">${s.artist ? `<span>${esc(s.artist)}</span>` : ''}${key ? `<span>Tom: <b>${esc(key)}</b></span>` : ''}${capoTxt}${s.bpm ? `<span>♩ ${esc(s.bpm)} BPM</span>` : ''}</div>
     </div>
-    <div class="song">${renderSong(s.content, tp, flats, showChords)}</div>
+    <div class="song">${renderSong(s.content, tp - capo, shapeFlats, showChords)}</div>
   </section>`;
 }
 function printSet(st) {
@@ -607,7 +628,7 @@ function printSet(st) {
       return `<li><span>${esc(s.title)}${s.artist ? ` <small>— ${esc(s.artist)}</small>` : ''}</span><b>${esc(k)}</b></li>`;
     }).join('')}</ol>
   </section>`;
-  items.forEach(({ it, s }, i) => { html += songPrintHTML(s, it.tp || 0, prefs.showChords, `${i + 1}. `); });
+  items.forEach(({ it, s }, i) => { html += songPrintHTML(s, it.tp || 0, prefs.showChords, `${i + 1}. `, it.capo || 0); });
   printHTML(html);
 }
 
