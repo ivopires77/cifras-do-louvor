@@ -150,8 +150,22 @@ function inlineToPair(line) {
   return [chords, lyric];
 }
 
+// modo simples: "F#m7(11)" -> "F#m", "D7M(9)" -> "D", "E/G#" -> "E", "Bº" -> "B°"
+function simplifyChord(tok) {
+  // só tira parênteses de fora, como em "(E7)"; o ")" de "F#m7(11)" é do próprio acorde
+  const pre = tok.match(/^\(*/)[0];
+  const post = ')'.repeat(Math.min(pre.length, tok.match(/\)*$/)[0].length));
+  const m = tok.slice(pre.length, tok.length - post.length).match(CHORD_RE);
+  if (!m) return tok;
+  const suf = m[3];
+  const kind = /^(dim|º|°)/.test(suf) ? '°' : (/^(m(?!aj)|min|ø)/.test(suf) ? 'm' : '');
+  return pre + m[1] + m[2] + kind + post;
+}
+
+let simpleChords = false;
 function chordSpan(t) {
-  return isChordToken(t) ? `<b class="ch">${esc(t)}</b>` : `<span class="mu">${esc(t)}</span>`;
+  if (!isChordToken(t)) return `<span class="mu">${esc(t)}</span>`;
+  return `<b class="ch">${esc(simpleChords ? simplifyChord(t) : t)}</b>`;
 }
 
 function chordLineHTML(line) {
@@ -185,7 +199,8 @@ function pairHTML(chordLine, lyric) {
 
 const lyricHTML = l => `<div class="ln">${esc(l)}</div>`;
 
-function renderSong(text, semis, flats, showChords) {
+function renderSong(text, semis, flats, showChords, simple = prefs.simple) {
+  simpleChords = !!simple;
   const lines = String(text || '').replace(/\r/g, '').replace(/\t/g, '    ').split('\n');
   const out = [];
   for (let i = 0; i < lines.length; i++) {
@@ -281,7 +296,7 @@ const saveDB = () => localStorage.setItem(DB_KEY, JSON.stringify(db));
 saveDB();
 
 const prefs = Object.assign(
-  { fontSize: 18, theme: 'dark', accidentals: 'auto', showChords: true, scrollSpeed: 3 },
+  { fontSize: 18, theme: 'dark', accidentals: 'auto', showChords: true, simple: false, scrollSpeed: 3 },
   (() => { try { return JSON.parse(localStorage.getItem(PREFS_KEY)) || {}; } catch (e) { return {}; } })()
 );
 const savePrefs = () => localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
@@ -615,6 +630,7 @@ function viewSong(id, q) {
       </div>
       <div class="group">
         <button class="icon-btn" data-act="chords" id="chordsBtn" title="Mostrar/ocultar acordes">🎸</button>
+        <button class="icon-btn txt" data-act="simple" id="simpleBtn" title="Modo simples: só a nota principal">Simples</button>
         <button class="icon-btn" data-act="metro" id="metroBtn" title="Metrônomo">🥁</button>
       </div>
       <div class="group" title="Rolagem automática">
@@ -655,6 +671,8 @@ function viewSong(id, q) {
         + (capo ? ` · <b>Capo ${capo}</b> <span class="small">(formas de ${esc(transposeKey(song.key, semis - capo, shapeFlats))})</span>` : '')
       : (capo ? `<b>Capo ${capo}</b>` : '');
     $('#chordsBtn').classList.toggle('on', prefs.showChords);
+    $('#simpleBtn').classList.toggle('on', !!prefs.simple);
+    $('#simpleBtn').disabled = !prefs.showChords;
     $('#speedLbl').textContent = prefs.scrollSpeed;
     $('#bpmInfo').textContent = song.bpm ? `♩ ${song.bpm} BPM` : '';
     drawMetro();
@@ -692,6 +710,7 @@ function viewSong(id, q) {
       case 'bigger': prefs.fontSize = Math.min(40, prefs.fontSize + 2); break;
       case 'smaller': prefs.fontSize = Math.max(10, prefs.fontSize - 2); break;
       case 'chords': prefs.showChords = !prefs.showChords; break;
+      case 'simple': prefs.simple = !prefs.simple; toast(prefs.simple ? 'Modo simples: só a nota principal' : 'Cifra completa'); break;
       case 'faster': prefs.scrollSpeed = Math.min(10, prefs.scrollSpeed + 1); break;
       case 'slower': prefs.scrollSpeed = Math.max(1, prefs.scrollSpeed - 1); break;
       case 'scroll': scrollRAF ? stopScroll() : startScroll(); return;

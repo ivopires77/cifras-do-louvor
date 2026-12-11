@@ -164,6 +164,8 @@ textarea.code { font-family: var(--mono); font-size: 14px; line-height: 1.45; mi
   padding: 4px; cursor: pointer;
 }
 .controls .icon-btn.on { background: var(--accent); color: var(--accent-text); }
+.controls .icon-btn.txt { font-size: .8rem; font-weight: 700; padding: 0 8px; border-radius: 8px; }
+.controls .icon-btn:disabled { opacity: .35; }
 .controls select.key.on-capo { background: var(--accent); color: var(--accent-text); border-radius: 8px; }
 .controls select.key option { color: var(--text); background: var(--surface); }
 .setnav { display: flex; align-items: center; gap: 8px; }
