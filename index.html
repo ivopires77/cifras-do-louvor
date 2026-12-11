@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-theme="dark">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#14161c">
+  <meta name="description" content="Cifras e repertórios para o ministério de louvor">
+  <title>Cifras do Louvor</title>
+  <link rel="icon" href="icon.svg" type="image/svg+xml">
+  <link rel="manifest" href="manifest.webmanifest">
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <button class="icon-btn" id="backBtn" aria-label="Voltar" hidden>‹</button>
+    <h1 id="title">Cifras do Louvor</h1>
+    <div class="top-actions" id="topActions"></div>
+  </header>
+
+  <main id="view"></main>
+
+  <nav class="tabbar" id="tabbar">
+    <a href="#/" data-tab="songs">🎵<span>Músicas</span></a>
+    <a href="#/sets" data-tab="sets">📋<span>Repertórios</span></a>
+    <a href="#/settings" data-tab="settings">⚙️<span>Ajustes</span></a>
+  </nav>
+
+  <div class="toast" id="toast" role="status"></div>
+  <script src="app.js"></script>
+</body>
+</html>

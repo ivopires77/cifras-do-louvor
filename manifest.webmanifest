@@ -1,0 +1,14 @@
+{
+  "name": "Cifras do Louvor",
+  "short_name": "Cifras",
+  "description": "Cifras e repertórios para o ministério de louvor",
+  "lang": "pt-BR",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "background_color": "#14161c",
+  "theme_color": "#14161c",
+  "icons": [
+    { "src": "icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
+  ]
+}
