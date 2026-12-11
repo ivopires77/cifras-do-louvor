@@ -1,5 +1,5 @@
 // Service worker: deixa o app funcionando offline (ex.: igreja sem internet).
-const CACHE = 'cifras-v1';
+const CACHE = 'cifras-v2';
 const ASSETS = ['./', './index.html', './styles.css', './app.js', './icon.svg', './manifest.webmanifest'];
 
 self.addEventListener('install', e => {

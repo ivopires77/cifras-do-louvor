@@ -310,12 +310,15 @@ function setShell({ title, back, actions = '', tab, wide = false, songMode = fal
   $('#topActions').innerHTML = actions;
   $('#tabbar').hidden = songMode;
   document.body.classList.toggle('song-mode', songMode);
+  document.body.style.paddingBottom = '';
   view.classList.toggle('wide', wide);
   $$('#tabbar a').forEach(a => a.classList.toggle('active', a.dataset.tab === tab));
 }
 
 function route() {
   stopScroll();
+  metroStop();
+  cleanupPrint();
   releaseWakeLock();
   $('.controls')?.remove();
   $('.fab')?.remove();
@@ -388,8 +391,10 @@ function viewSong(id, q) {
 
   setShell({
     title: song.title, back, songMode: true,
-    actions: `<a class="icon-btn" href="#/edit/${song.id}" title="Editar">✏️</a>`,
+    actions: `<button class="icon-btn" id="printBtn" title="Salvar PDF / imprimir">📄</button>
+      <a class="icon-btn" href="#/edit/${song.id}" title="Editar">✏️</a>`,
   });
+  $('#printBtn').onclick = () => printHTML(songPrintHTML(song, getSemis(), prefs.showChords));
 
   view.innerHTML = `
     <div class="song-head">
@@ -397,7 +402,7 @@ function viewSong(id, q) {
       <div class="meta">
         ${song.artist ? `<span>${esc(song.artist)}</span>` : ''}
         <span id="keyInfo"></span>
-        ${song.bpm ? `<span>♩ ${esc(song.bpm)} BPM</span>` : ''}
+        <span id="bpmInfo"></span>
       </div>
     </div>
     <div class="song" id="songBody"></div>`;
@@ -405,7 +410,25 @@ function viewSong(id, q) {
   const keys = song.key ? Array.from({ length: 12 }, (_, k) => k - 6) : [];
   const controls = document.createElement('div');
   controls.className = 'controls';
+  metro.bpm = Math.min(260, Math.max(30, parseInt(song.bpm, 10) || 72));
+  metro.beats = Number(song.sig) || 4;
   controls.innerHTML = `
+    <div class="metro" id="metroPanel" hidden>
+      <div class="dots" id="dots"></div>
+      <div class="bar">
+        <div class="group">
+          <button class="icon-btn" data-act="bpmDown" aria-label="Diminuir BPM">−</button>
+          <span class="bpm"><b id="bpmLbl"></b> BPM</span>
+          <button class="icon-btn" data-act="bpmUp" aria-label="Aumentar BPM">+</button>
+        </div>
+        <div class="group">
+          <button class="icon-btn" data-act="tap" title="Toque no ritmo para medir o BPM">Tap</button>
+          <select class="key" id="sigSel" aria-label="Compasso">${[2, 3, 4, 6].map(n => `<option value="${n}">${n}/4</option>`).join('')}</select>
+          <button class="icon-btn" data-act="mute" id="muteBtn" title="Som ligado/desligado">🔊</button>
+        </div>
+        <button class="btn primary sm" data-act="metroPlay" id="metroPlay">▶ Iniciar</button>
+      </div>
+    </div>
     <div class="bar">
       <div class="group" title="Tom">
         <button class="icon-btn" data-act="down" aria-label="Meio tom abaixo">−</button>
@@ -420,6 +443,7 @@ function viewSong(id, q) {
       </div>
       <div class="group">
         <button class="icon-btn" data-act="chords" id="chordsBtn" title="Mostrar/ocultar acordes">🎸</button>
+        <button class="icon-btn" data-act="metro" id="metroBtn" title="Metrônomo">🥁</button>
       </div>
       <div class="group" title="Rolagem automática">
         <button class="icon-btn" data-act="slower" aria-label="Mais devagar">−</button>
@@ -448,7 +472,26 @@ function viewSong(id, q) {
       : '';
     $('#chordsBtn').classList.toggle('on', prefs.showChords);
     $('#speedLbl').textContent = prefs.scrollSpeed;
+    $('#bpmInfo').textContent = song.bpm ? `♩ ${song.bpm} BPM` : '';
+    drawMetro();
   };
+
+  const panel = $('#metroPanel');
+  const drawMetro = () => {
+    $('#bpmLbl').textContent = metro.bpm;
+    $('#sigSel').value = String(metro.beats);
+    $('#muteBtn').textContent = metro.mute ? '🔇' : '🔊';
+    $('#metroPlay').textContent = metro.on ? '⏸ Parar' : '▶ Iniciar';
+    $('#metroBtn').classList.toggle('on', !panel.hidden || metro.on);
+    const dots = $('#dots');
+    if (dots.children.length !== metro.beats) dots.innerHTML = '<span></span>'.repeat(metro.beats);
+    document.body.style.paddingBottom = (controls.offsetHeight + 24) + 'px';
+  };
+  metro.onBeat = b => {
+    $$('#dots span').forEach((d, i) => { d.className = i === b ? (b === 0 ? 'on accent' : 'on') : ''; });
+  };
+  const saveBpm = () => { song.bpm = String(metro.bpm); song.sig = metro.beats; saveDB(); $('#bpmInfo').textContent = `♩ ${song.bpm} BPM`; };
+  $('#sigSel').onchange = e => { metro.beats = Number(e.target.value); saveBpm(); drawMetro(); };
 
   controls.addEventListener('click', e => {
     const b = e.target.closest('[data-act]');
@@ -462,6 +505,12 @@ function viewSong(id, q) {
       case 'faster': prefs.scrollSpeed = Math.min(10, prefs.scrollSpeed + 1); break;
       case 'slower': prefs.scrollSpeed = Math.max(1, prefs.scrollSpeed - 1); break;
       case 'scroll': scrollRAF ? stopScroll() : startScroll(); return;
+      case 'metro': panel.hidden = !panel.hidden; drawMetro(); return;
+      case 'metroPlay': metro.on ? metroStop() : metroStart(); drawMetro(); return;
+      case 'mute': metro.mute = !metro.mute; drawMetro(); return;
+      case 'bpmUp': metro.bpm = Math.min(260, metro.bpm + 1); saveBpm(); drawMetro(); return;
+      case 'bpmDown': metro.bpm = Math.max(30, metro.bpm - 1); saveBpm(); drawMetro(); return;
+      case 'tap': { const v = metroTap(); if (v && v >= 30 && v <= 260) { metro.bpm = v; saveBpm(); drawMetro(); } return; }
       case 'prev': location.hash = `#/song/${set.items[pos - 1].songId}?set=${set.id}&i=${pos - 1}`; return;
       case 'next': location.hash = `#/song/${set.items[pos + 1].songId}?set=${set.id}&i=${pos + 1}`; return;
     }
@@ -472,6 +521,94 @@ function viewSong(id, q) {
 
   draw();
   requestWakeLock();
+}
+
+// ---- metrônomo (Web Audio, com agendamento antecipado para ficar no tempo)
+const metro = { ctx: null, on: false, bpm: 72, beats: 4, mute: false, next: 0, beat: 0, timer: null, onBeat: null, taps: [] };
+function metroClick(t, accent) {
+  const ctx = metro.ctx, o = ctx.createOscillator(), g = ctx.createGain();
+  o.frequency.value = accent ? 1600 : 1000;
+  g.gain.setValueAtTime(0.0001, t);
+  g.gain.exponentialRampToValueAtTime(accent ? 0.9 : 0.5, t + 0.002);
+  g.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
+  o.connect(g).connect(ctx.destination);
+  o.start(t); o.stop(t + 0.06);
+}
+function metroTick() {
+  const ctx = metro.ctx;
+  while (metro.next < ctx.currentTime + 0.12) {
+    const b = metro.beat % metro.beats;
+    if (!metro.mute) metroClick(metro.next, b === 0);
+    setTimeout(() => metro.on && metro.onBeat && metro.onBeat(b), Math.max(0, (metro.next - ctx.currentTime) * 1000));
+    metro.next += 60 / metro.bpm;
+    metro.beat++;
+  }
+  metro.timer = setTimeout(metroTick, 25);
+}
+function metroStart() {
+  if (!metro.ctx) metro.ctx = new (window.AudioContext || window.webkitAudioContext)();
+  metro.ctx.resume();
+  metro.on = true; metro.beat = 0;
+  metro.next = metro.ctx.currentTime + 0.06;
+  clearTimeout(metro.timer);
+  metroTick();
+}
+function metroStop() {
+  metro.on = false;
+  clearTimeout(metro.timer);
+  metro.onBeat && metro.onBeat(-1);
+}
+function metroTap() {
+  const now = performance.now();
+  metro.taps = metro.taps.filter(t => now - t < 2500);
+  metro.taps.push(now);
+  if (metro.taps.length < 2) return null;
+  const iv = [];
+  for (let i = 1; i < metro.taps.length; i++) iv.push(metro.taps[i] - metro.taps[i - 1]);
+  const recent = iv.slice(-4);
+  return Math.round(60000 / (recent.reduce((a, b) => a + b, 0) / recent.length));
+}
+
+// ---- PDF / impressão (usa o "Salvar como PDF" do navegador)
+function cleanupPrint() {
+  $('#printArea')?.remove();
+  document.body.classList.remove('printing');
+}
+function printHTML(html) {
+  cleanupPrint();
+  const area = document.createElement('div');
+  area.id = 'printArea';
+  area.innerHTML = html;
+  document.body.appendChild(area);
+  document.body.classList.add('printing');
+  const done = () => { cleanupPrint(); window.removeEventListener('afterprint', done); };
+  window.addEventListener('afterprint', done);
+  setTimeout(() => window.print(), 50);
+}
+function songPrintHTML(s, tp, showChords, prefix = '') {
+  const flats = useFlats(s, tp);
+  const key = s.key ? transposeKey(s.key, tp, flats) : '';
+  return `<section class="p-song">
+    <div class="song-head"><h2>${prefix}${esc(s.title)}</h2>
+      <div class="meta">${s.artist ? `<span>${esc(s.artist)}</span>` : ''}${key ? `<span>Tom: <b>${esc(key)}</b></span>` : ''}${s.bpm ? `<span>♩ ${esc(s.bpm)} BPM</span>` : ''}</div>
+    </div>
+    <div class="song">${renderSong(s.content, tp, flats, showChords)}</div>
+  </section>`;
+}
+function printSet(st) {
+  const items = st.items.map(it => ({ it, s: getSong(it.songId) })).filter(x => x.s);
+  let html = `<section class="p-cover">
+    <h1>${esc(st.name || 'Repertório')}</h1>
+    <p class="p-date">${esc(fmtDate(st.date))}</p>
+    ${st.notes ? `<p class="p-notes">${esc(st.notes)}</p>` : ''}
+    <ol>${items.map(({ it, s }) => {
+      const tp = it.tp || 0;
+      const k = s.key ? transposeKey(s.key, tp, useFlats(s, tp)) : '';
+      return `<li><span>${esc(s.title)}${s.artist ? ` <small>— ${esc(s.artist)}</small>` : ''}</span><b>${esc(k)}</b></li>`;
+    }).join('')}</ol>
+  </section>`;
+  items.forEach(({ it, s }, i) => { html += songPrintHTML(s, it.tp || 0, prefs.showChords, `${i + 1}. `); });
+  printHTML(html);
 }
 
 // ---- rolagem automática
@@ -630,6 +767,7 @@ function viewSet(id) {
       <div class="row">
         <button class="btn primary" id="playBtn">▶ Abrir repertório</button>
         <button class="btn" id="addBtn">+ Adicionar música</button>
+        <button class="btn" id="pdfBtn">📄 PDF</button>
       </div>
       <ul class="list" id="items"></ul>
       <div class="row"><span class="grow"></span><button class="btn danger sm" id="delSet">Excluir repertório</button></div>
@@ -671,6 +809,10 @@ function viewSet(id) {
     st.items.push({ songId: song.id, tp: song.tp || 0 });
     saveDB(); drawItems(); toast(`"${song.title}" adicionada`);
   });
+  $('#pdfBtn').onclick = () => {
+    if (!st.items.length) { toast('Adicione músicas primeiro'); return; }
+    printSet(st);
+  };
   $('#delSet').onclick = () => {
     if (!confirm(`Excluir o repertório "${st.name}"? As músicas continuam salvas.`)) return;
     db.sets = db.sets.filter(x => x.id !== st.id); saveDB();
