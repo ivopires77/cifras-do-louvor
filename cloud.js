@@ -59,6 +59,7 @@ async function cloudRefresh() {
 function cloudForget() {
   cloud.user = null; cloud.ministry = null; cloud.role = null; cloud.functions = []; cloud.lastSync = 0;
   cloudSave();
+  localStorage.removeItem('cifras.next');
   // músicas do ministério saem do aparelho; as que eram só locais continuam
   db.songs = db.songs.filter(s => !s.remote);
   saveDB();
@@ -130,6 +131,55 @@ async function cloudClaimRoster(id) {
   const { error } = await cloud.sb.rpc('claim_roster', { p_id: id });
   if (error) throw error;
   await cloudRefresh();
+}
+
+// ---------------------------------------------------------------- escala
+// próximo culto: primeiro um em que a pessoa está escalada; se não houver, o próximo do ministério
+async function cloudNextEvent() {
+  const since = new Date(Date.now() - 3 * 3600e3).toISOString(); // inclui o culto que está acontecendo
+  const { data: mine, error } = await cloud.sb.from('event_team')
+    .select('event_id, function, status').eq('user_id', cloud.user.id);
+  if (error) throw error;
+  const myIds = [...new Set(mine.map(m => m.event_id))];
+  let ev = null;
+  if (myIds.length) {
+    const { data } = await cloud.sb.from('events').select('*').in('id', myIds)
+      .gte('starts_at', since).order('starts_at').limit(1);
+    ev = data && data[0];
+  }
+  if (!ev) {
+    const { data } = await cloud.sb.from('events').select('*').eq('ministry_id', cloud.ministry.id)
+      .gte('starts_at', since).order('starts_at').limit(1);
+    ev = data && data[0];
+  }
+  if (!ev) return { none: true };
+  const here = mine.filter(m => m.event_id === ev.id);
+  return { event: ev, functions: here.map(m => m.function), status: here[0]?.status || null, scaled: here.length > 0,
+    team: await cloudEventTeam(ev.id) };
+}
+// time do culto, agrupado por pessoa: [{ name, functions, status, me }]
+async function cloudEventTeam(eventId) {
+  const { data, error } = await cloud.sb.from('event_team')
+    .select('function, status, user_id, roster_id, roster(name)').eq('event_id', eventId);
+  if (error) throw error;
+  const noName = [...new Set(data.filter(r => !r.roster && r.user_id).map(r => r.user_id))];
+  const names = {};
+  if (noName.length) {
+    const { data: ps } = await cloud.sb.from('profiles').select('id, name').in('id', noName);
+    (ps || []).forEach(p => { names[p.id] = p.name; });
+  }
+  const people = new Map();
+  for (const r of data) {
+    const key = r.roster_id || r.user_id;
+    if (!people.has(key)) people.set(key, { name: r.roster?.name || names[r.user_id] || '—', functions: [], status: r.status, me: r.user_id === cloud.user.id });
+    people.get(key).functions.push(r.function);
+  }
+  const order = f => { const i = FUNCTIONS.indexOf(f); return i < 0 ? 99 : i; };
+  return [...people.values()].sort((a, b) => Math.min(...a.functions.map(order)) - Math.min(...b.functions.map(order)));
+}
+async function cloudRespond(eventId, status) {
+  const { error } = await cloud.sb.rpc('respond_event', { p_event: eventId, p_status: status });
+  if (error) throw error;
 }
 
 // ---------------------------------------------------------------- músicas

@@ -314,3 +314,47 @@ language sql stable security definer set search_path = public as $$
                                       and functions && array['Violão', 'Teclado', 'Baixo', 'Bateria', 'Guitarra'])
     else false end;
 $$;
+
+-- =============================================================== escala por nome da lista
+-- Permite escalar quem ainda não entrou no app (pelo roster). Ao tocar no próprio nome,
+-- claim_roster passa as escalas para a pessoa.
+alter table public.event_team drop constraint event_team_pkey;
+alter table public.event_team add column id uuid not null default gen_random_uuid() primary key;
+alter table public.event_team alter column user_id drop not null;
+alter table public.event_team add column roster_id uuid references public.roster(id) on delete cascade;
+alter table public.event_team add constraint event_team_who check (user_id is not null or roster_id is not null);
+create index event_team_event_idx on public.event_team(event_id);
+create index event_team_user_idx on public.event_team(user_id);
+create index event_team_roster_idx on public.event_team(roster_id);
+
+create or replace function public.respond_event(p_event uuid, p_status text)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if auth.uid() is null then raise exception 'not authenticated'; end if;
+  if p_status not in ('confirmed', 'declined', 'pending') then raise exception 'invalid status'; end if;
+  update event_team set status = p_status, responded_at = now()
+   where event_id = p_event
+     and (user_id = auth.uid() or roster_id in (select id from roster where user_id = auth.uid()));
+end $$;
+
+create or replace function public.claim_roster(p_id uuid)
+returns void language plpgsql security definer set search_path = public as $$
+declare r roster;
+begin
+  if auth.uid() is null then raise exception 'not authenticated'; end if;
+  select * into r from roster where id = p_id;
+  if r.id is null or not is_member(r.ministry_id) then raise exception 'not found'; end if;
+  if r.user_id is not null and r.user_id <> auth.uid() then raise exception 'already claimed'; end if;
+  update event_team set user_id = null
+   where roster_id in (select id from roster where ministry_id = r.ministry_id and user_id = auth.uid() and id <> r.id);
+  update roster set user_id = null where ministry_id = r.ministry_id and user_id = auth.uid() and id <> r.id;
+  update roster set user_id = auth.uid() where id = r.id;
+  update event_team set user_id = auth.uid() where roster_id = r.id;
+  update members set functions = r.functions where ministry_id = r.ministry_id and user_id = auth.uid();
+  update profiles set name = r.name where id = auth.uid() and coalesce(name, '') = '';
+end $$;
+
+revoke execute on function public.respond_event(uuid, text) from public, anon;
+revoke execute on function public.claim_roster(uuid) from public, anon;
+grant execute on function public.respond_event(uuid, text) to authenticated;
+grant execute on function public.claim_roster(uuid) to authenticated;

@@ -329,7 +329,8 @@ function route() {
   const [p0, p1] = path.split('/').filter(Boolean);
   window.scrollTo(0, 0);
   switch (p0) {
-    case undefined: return viewSongs();
+    case undefined: return viewHome();
+    case 'songs': return viewSongs();
     case 'song': return viewSong(p1, q);
     case 'edit': return viewEdit(p1);
     case 'new': return viewEdit(null);
@@ -342,9 +343,155 @@ function route() {
 }
 window.addEventListener('hashchange', route);
 
+// ============================================================ início: versículo do dia + próxima escala
+// Bíblia Portuguesa Mundial (domínio público), via bible-api.com
+const VERSES = [
+  'PSA 100:1-2', 'JHN 4:24', 'PSA 95:1-2', 'COL 3:16', 'PSA 23:1', 'PHP 4:4', 'PSA 96:1-2', 'ISA 40:31',
+  'PSA 150:6', 'ROM 12:1', 'PSA 34:1', 'HEB 13:15', 'PSA 103:1-2', 'LAM 3:22-23', 'PSA 118:24', 'EPH 5:19-20',
+  'PSA 121:1-2', 'ZEP 3:17', 'PSA 46:1', 'PHP 4:13', 'PSA 46:10', 'JOS 1:9', 'PSA 27:1', 'PRO 3:5-6',
+  'PSA 37:5', 'MAT 6:33', 'PSA 63:3-4', 'ISA 41:10', 'PSA 84:10', 'JER 29:11', 'PSA 89:1', 'NEH 8:10',
+  'PSA 92:1-2', '1TH 5:16-18', 'PSA 98:1', 'COL 3:23', 'PSA 105:1-2', 'ROM 8:28', 'PSA 107:1', 'MAT 11:28',
+  'PSA 113:3', 'ISA 26:3', 'PSA 136:1', '2CO 12:9', 'PSA 145:3', 'ROM 12:12', 'PSA 147:1', 'JAS 4:8',
+  'PSA 149:1', '1PE 2:9', 'PSA 19:14', '1PE 5:7', 'PSA 16:11', 'REV 4:11', 'PSA 33:1-3', 'HAB 3:18',
+  'PSA 40:3', 'MIC 6:8', 'PSA 51:10', 'ZEC 4:6', 'PSA 57:7', 'EXO 15:2', 'PSA 66:1-2', '1CH 16:23',
+  'PSA 71:23', 'ROM 11:36', 'PSA 86:12', 'HEB 13:8', 'PSA 119:105', 'ISA 43:2', 'PSA 139:23-24', 'MAT 5:16',
+  'PSA 30:11-12', '1CO 10:31', 'PSA 28:7', 'REV 5:12', 'PSA 8:1', 'EPH 3:20', 'PSA 9:1-2', 'JHN 15:5',
+  'PSA 31:24', 'ROM 15:13', 'PSA 62:1-2', 'PSA 145:18', 'PSA 73:26', '2CO 5:17', 'PSA 91:1-2', 'MAT 18:20',
+  'PSA 115:1', 'JAS 1:17', 'PSA 138:1-2', '1JN 4:19', 'PSA 42:1-2', 'ISA 6:3', 'PSA 29:2', 'DEU 31:8',
+];
+const localDate = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
+// os textos ficam em verses.js (gerado a partir desta lista), então funciona sem internet
+async function verseOfDay() {
+  const list = window.VERSES_PT || [];
+  if (!list.length) return null;
+  const now = new Date();
+  const day = Math.floor((now - new Date(now.getFullYear(), 0, 0)) / 864e5);
+  return list[(day + now.getFullYear()) % list.length]; // todos veem o mesmo versículo no mesmo dia
+}
+
+const cap = s => s.charAt(0).toUpperCase() + s.slice(1);
+const fmtTime = iso => new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+const fmtDay = iso => cap(new Date(iso).toLocaleDateString('pt-BR', { weekday: 'long', day: 'numeric', month: 'long' }));
+const fmtShort = iso => new Date(iso).toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' });
+function daysUntil(dateStr) {
+  const a = new Date(localDate() + 'T00:00:00'), b = new Date(localDate(new Date(dateStr)) + 'T00:00:00');
+  const n = Math.round((b - a) / 864e5);
+  return n <= 0 ? 'Hoje' : n === 1 ? 'Amanhã' : `Em ${n} dias`;
+}
+
+function viewHome() {
+  setShell({ title: 'Cifras do Louvor', tab: 'home' });
+  const h = new Date().getHours();
+  const hello = h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite';
+  const first = (cloud.user?.name || '').split(' ')[0];
+  view.innerHTML = `
+    <div class="stack narrow">
+      <p class="greet">${hello}${first ? `, <b>${esc(first)}</b>` : ''}!</p>
+      <div class="card verse" id="verseCard">
+        <div class="row"><span class="muted small grow">📖 Versículo do dia</span><button class="link-btn" id="shareVerse" hidden>Compartilhar</button></div>
+        <p class="v-text muted">Carregando…</p>
+      </div>
+      <div id="nextBox"></div>
+    </div>`;
+
+  verseOfDay().then(v => {
+    const card = $('#verseCard');
+    if (!card) return;
+    if (!v) { card.hidden = true; return; }
+    $('.v-text', card).classList.remove('muted');
+    $('.v-text', card).innerHTML = `“${esc(v.text)}”<span class="v-ref">${esc(v.ref)}</span>`;
+    const btn = $('#shareVerse');
+    btn.hidden = false;
+    btn.onclick = async () => {
+      const text = `“${v.text}”\n— ${v.ref}`;
+      try { if (navigator.share) await navigator.share({ text }); else { await navigator.clipboard.writeText(text); toast('Versículo copiado'); } } catch (e) { /* cancelado */ }
+    };
+  });
+
+  drawNext();
+}
+
+function nextCardHTML(n) {
+  if (!n || n.none) {
+    return `<div class="card next"><div class="muted small">📅 Próxima escala</div>
+      <p class="muted" style="margin:8px 0 0">Nenhum culto marcado ainda.</p></div>`;
+  }
+  const e = n.event;
+  const status = n.status === 'confirmed' ? '<span class="pill ok">✓ Presença confirmada</span>'
+    : n.status === 'declined' ? '<span class="pill no">Você avisou que não pode</span>'
+    : n.scaled ? '<span class="pill wait">Aguardando sua resposta</span>' : '';
+  return `<div class="card next ${n.scaled ? 'scaled' : ''}">
+    <div class="row"><span class="muted small grow">📅 ${n.scaled ? 'Sua próxima escala' : 'Próximo culto'}</span><span class="countdown">${daysUntil(e.starts_at)}</span></div>
+    <h2 class="n-date">${esc(fmtDay(e.starts_at))} · ${fmtTime(e.starts_at)}</h2>
+    <div class="muted">${esc(e.title)}${e.location ? ' · ' + esc(e.location) : ''}${e.published === false ? ' · <b>rascunho</b>' : ''}</div>
+    ${n.scaled ? `<div class="chips" style="margin-top:8px">${chips(n.functions)}</div>` : '<p class="muted small" style="margin:8px 0 0">Você não está escalado neste culto.</p>'}
+    <div class="n-times">
+      ${e.arrival_at ? `<span>🕐 Chegada <b>${fmtTime(e.arrival_at)}</b></span>` : ''}
+      ${e.rehearsal_at ? `<span>🎤 Ensaio <b>${esc(fmtShort(e.rehearsal_at))} ${fmtTime(e.rehearsal_at)}</b></span>` : ''}
+    </div>
+    ${(e.youtube_playlist || e.spotify_playlist) ? `<div class="row" style="margin-top:10px">
+      ${e.youtube_playlist ? `<a class="btn grow" href="${esc(e.youtube_playlist)}" target="_blank" rel="noopener">▶️ YouTube</a>` : ''}
+      ${e.spotify_playlist ? `<a class="btn grow" href="${esc(e.spotify_playlist)}" target="_blank" rel="noopener">🟢 Spotify</a>` : ''}
+    </div>` : ''}
+    ${n.team && n.team.length ? `<div class="team">
+      <div class="muted small" style="margin:12px 0 4px">🎶 Time do culto</div>
+      ${n.team.map(p => `<div class="t-row${p.me ? ' me' : ''}">
+        <span class="t-st ${p.status}" title="${p.status === 'confirmed' ? 'Confirmado' : p.status === 'declined' ? 'Não pode' : 'Aguardando'}">${p.status === 'confirmed' ? '✓' : p.status === 'declined' ? '✕' : '•'}</span>
+        <b>${esc(p.name)}</b><span class="muted small">${esc(p.functions.join(' · '))}</span></div>`).join('')}
+    </div>` : ''}
+    ${status ? `<div style="margin-top:10px">${status}</div>` : ''}
+    ${n.scaled ? `<div class="row" style="margin-top:10px">
+      <button class="btn ${n.status === 'confirmed' ? '' : 'primary'} grow" data-resp="confirmed">✓ Confirmar</button>
+      <button class="btn grow" data-resp="declined">Não posso</button>
+    </div>` : ''}
+  </div>`;
+}
+
+async function drawNext() {
+  const box = $('#nextBox');
+  if (!box) return;
+  if (!inMinistry()) {
+    // sem ministério: mostra o próximo repertório salvo no aparelho
+    const today = localDate();
+    const st = db.sets.filter(s => s.date && s.date >= today).sort((a, b) => a.date.localeCompare(b.date))[0];
+    box.innerHTML = (st ? `<a class="card next" href="#/set/${st.id}" style="display:block;text-decoration:none">
+        <div class="row"><span class="muted small grow">📋 Próximo repertório</span><span class="countdown">${daysUntil(st.date + 'T12:00:00')}</span></div>
+        <h2 class="n-date">${esc(cap(fmtDate(st.date)))}</h2>
+        <div class="muted">${esc(st.name)} · ${st.items.length} música(s)</div></a>`
+      : `<div class="card next"><div class="muted small">📅 Próxima escala</div><p class="muted" style="margin:8px 0 0">Nenhum culto marcado.</p></div>`)
+      + (cloud.sb ? `<a class="banner" href="#/conta" style="margin-top:12px">👥 ${cloud.user ? 'Entre no seu ministério' : 'Entre na sua conta'} para ver sua escala <span>›</span></a>` : '');
+    return;
+  }
+  let cached = null;
+  try { cached = JSON.parse(localStorage.getItem('cifras.next')); } catch (e) { /* ignora */ }
+  box.innerHTML = cached ? nextCardHTML(cached) : '<div class="card next muted">Carregando escala…</div>';
+  box.onclick = async ev => {
+    const b = ev.target.closest('[data-resp]');
+    if (!b) return;
+    const cur = JSON.parse(localStorage.getItem('cifras.next') || 'null');
+    if (!cur?.event) return;
+    if (b.dataset.resp === 'declined' && !confirm('Avisar ao líder que você não pode nesse culto?')) return;
+    await busy(b, null, async () => {
+      await cloudRespond(cur.event.id, b.dataset.resp);
+      cur.status = b.dataset.resp;
+      localStorage.setItem('cifras.next', JSON.stringify(cur));
+      toast(b.dataset.resp === 'confirmed' ? 'Presença confirmada 🙌' : 'O líder vai ver que você não pode');
+    });
+    box.innerHTML = nextCardHTML(cur);
+  };
+  try {
+    const n = await cloudNextEvent();
+    localStorage.setItem('cifras.next', JSON.stringify(n));
+    if ($('#nextBox')) box.innerHTML = nextCardHTML(n);
+  } catch (e) {
+    if (!cached) box.innerHTML = '<div class="card next muted">Sem conexão para buscar a escala.</div>';
+  }
+}
+
 // ============================================================ lista de músicas
 function viewSongs() {
-  setShell({ title: 'Cifras do Louvor', tab: 'songs' });
+  setShell({ title: 'Músicas', tab: 'songs' });
   const banner = !cloud.sb ? ''
     : !cloud.user ? `<a class="banner" href="#/conta">👥 Entre na sua conta para receber as músicas do seu ministério <span>›</span></a>`
     : !cloud.ministry ? `<a class="banner" href="#/conta">⛪ Entre no seu ministério com o código de convite <span>›</span></a>`
@@ -362,7 +509,7 @@ function viewSongs() {
     document.body.appendChild(fab);
   }
   const doSync = async (manual) => {
-    try { await syncSongs(); if (location.hash === '' || location.hash === '#/') draw(); if (manual) toast('Músicas atualizadas'); }
+    try { await syncSongs(); if (location.hash === '#/songs') draw(); if (manual) toast('Músicas atualizadas'); }
     catch (err) { if (manual) toast(cloudError(err)); }
   };
   $('#syncBtn')?.addEventListener('click', () => doSync(true));
@@ -390,12 +537,12 @@ function viewSongs() {
 // ============================================================ visualizar cifra
 function viewSong(id, q) {
   const song = getSong(id);
-  if (!song) { location.hash = '#/'; return; }
+  if (!song) { location.hash = '#/songs'; return; }
   const setId = q.get('set');
   const set = setId ? getSet(setId) : null;
   const pos = set ? Number(q.get('i') || 0) : -1;
   const item = set ? set.items[pos] : null;
-  const back = set ? `#/set/${set.id}` : '#/';
+  const back = set ? `#/set/${set.id}` : '#/songs';
   const getSemis = () => (item ? item.tp || 0 : song.tp || 0);
   const setSemis = v => {
     v = ((v % 12) + 18) % 12 - 6; // mantém entre -6 e +5
@@ -685,12 +832,12 @@ document.addEventListener('visibilitychange', () => {
 // ============================================================ editor
 function viewEdit(id) {
   const existing = id ? getSong(id) : null;
-  if (id && !existing) { location.hash = '#/'; return; }
+  if (id && !existing) { location.hash = '#/songs'; return; }
   if (existing && !canEditSong(existing)) { location.hash = `#/song/${existing.id}`; return; }
   const s = existing || { title: '', artist: '', key: '', bpm: '', tags: '', content: '' };
   setShell({
     title: existing ? 'Editar música' : 'Nova música',
-    back: existing ? `#/song/${existing.id}` : '#/',
+    back: existing ? `#/song/${existing.id}` : '#/songs',
     tab: 'songs', wide: true,
   });
   view.innerHTML = `
@@ -720,7 +867,7 @@ function viewEdit(id) {
       </div>
       <div class="row">
         <button class="btn primary" type="submit">Salvar</button>
-        <a class="btn" href="${existing ? `#/song/${existing.id}` : '#/'}" style="text-decoration:none">Cancelar</a>
+        <a class="btn" href="${existing ? `#/song/${existing.id}` : '#/songs'}" style="text-decoration:none">Cancelar</a>
         <span class="grow"></span>
         ${existing ? '<button class="btn danger" type="button" id="delBtn">Excluir</button>' : ''}
       </div>
@@ -770,7 +917,7 @@ function viewEdit(id) {
     db.songs = db.songs.filter(x => x.id !== existing.id);
     used.forEach(st => { st.items = st.items.filter(it => it.songId !== existing.id); });
     saveDB(); toast('Música excluída');
-    location.hash = '#/';
+    location.hash = '#/songs';
   });
 }
 
@@ -1213,7 +1360,7 @@ route();
 if (cloudOk) {
   cloudRefresh().then(() => {
     const h = location.hash || '#/';
-    if (h === '#/' || h.startsWith('#/conta')) route();
+    if (h === '#/' || h === '#/songs' || h.startsWith('#/conta')) route();
   }).catch(() => { /* sem internet: segue com os dados do aparelho */ });
 }
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
