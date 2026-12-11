@@ -24,7 +24,7 @@ const IDX = { C: 0, 'B#': 0, 'C#': 1, Db: 1, D: 2, 'D#': 3, Eb: 3, E: 4, Fb: 4, 
 const SUFFIX = '(?:maj|min|dim|aug|sus|add|m|M|º|°|ø|\\+|-|\\d|\\(|\\)|#|b|,|\\.|/(?=\\d))*';
 const CHORD_RE = new RegExp('^([A-G])([#b]?)(' + SUFFIX + ')(?:/([A-G])([#b]?))?$');
 // tokens que podem aparecer numa linha de acordes sem serem acordes
-const FILLER_RE = /^(\|+|:?\|\|?:?|-+|\.+|\/|%|x?\d+x?|\(?\d+x\)?|\(|\)|→|>)$/i;
+const FILLER_RE = /^(\|+|:?\|\|?:?|-+|\.+|\/|%|x?\d+x?|\(?\s*x?\d+\s*x?\s*\)?|\(|\)|→|->|=>|>|<|\*+|~+|n\.?c\.?|vezes\)?|bis)$/i;
 const SECTION_WORDS = /^\s*(intro(du[cç][aã]o)?|refr[aã]o|coro|verso|estrofe|ponte|pr[eé][- ]?refr[aã]o|final|solo|interl[uú]dio|tag|outro|parte|instrumental)(\s*\d+)?\s*:?\s*$/i;
 
 const stripParens = t => t.replace(/^\(+/, '').replace(/\)+$/, '');
@@ -35,16 +35,21 @@ function isChordToken(tok) {
 }
 
 function isChordLine(line) {
-  const toks = line.trim().split(/\s+/);
-  if (!toks[0]) return false;
-  let chords = 0;
+  // "[Intro] A E F#m D" (Cifra Club) e anotações entre parênteses "(repete 2x)" não contam
+  let s = line.trim().replace(/^\[[^\]]*\]\s*/, '');
+  s = s.replace(/\(([^)]*)\)/g, (m, inner) => (isChord(inner.trim()) ? m : ' '));
+  const toks = s.trim().split(/\s+/).filter(Boolean);
+  if (!toks.length) return false;
+  let chords = 0, other = 0;
   for (let i = 0; i < toks.length; i++) {
     const t = toks[i];
     if (i === 0 && /:$/.test(t) && toks.length > 1) continue; // "Intro:" seguido de acordes
     if (isChordToken(t)) chords++;
-    else if (!FILLER_RE.test(t)) return false;
+    else if (!FILLER_RE.test(t)) other++;
   }
-  return chords > 0;
+  if (!other) return chords > 0;
+  // linha quase toda de acordes com uma palavra solta ("A E F#m D repete")
+  return chords >= 3 && chords / (chords + other) >= 0.75;
 }
 
 function parseKey(key) {
