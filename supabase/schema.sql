@@ -1,0 +1,255 @@
+-- =====================================================================
+-- Cifras do Louvor — esquema do banco de dados (Supabase / Postgres)
+-- Cole tudo no SQL Editor do Supabase e clique em "Run".
+-- Pode rodar de novo sem problema: ele não apaga dados existentes.
+-- =====================================================================
+
+create extension if not exists pgcrypto;
+
+-- ---------------------------------------------------------------- tabelas
+
+-- perfil de cada pessoa (criado automaticamente no cadastro)
+create table if not exists public.profiles (
+  id          uuid primary key references auth.users on delete cascade,
+  name        text not null default '',
+  created_at  timestamptz not null default now()
+);
+
+-- ministério de louvor (a "igreja/equipe")
+create table if not exists public.ministries (
+  id          uuid primary key default gen_random_uuid(),
+  name        text not null,
+  join_code   text not null unique default upper(substr(md5(gen_random_uuid()::text), 1, 6)),
+  created_by  uuid references auth.users default auth.uid(),
+  created_at  timestamptz not null default now()
+);
+
+-- quem faz parte do ministério e com qual papel/funções
+create table if not exists public.members (
+  ministry_id uuid not null references public.ministries on delete cascade,
+  user_id     uuid not null references auth.users on delete cascade,
+  role        text not null default 'member' check (role in ('leader', 'member')),
+  functions   text[] not null default '{}',          -- ex.: {Violão, Vocal}
+  active      boolean not null default true,
+  joined_at   timestamptz not null default now(),
+  primary key (ministry_id, user_id)
+);
+
+-- biblioteca de músicas compartilhada pelo ministério
+create table if not exists public.songs (
+  id          uuid primary key default gen_random_uuid(),
+  ministry_id uuid not null references public.ministries on delete cascade,
+  title       text not null,
+  artist      text not null default '',
+  key         text not null default '',
+  bpm         text not null default '',
+  sig         int  not null default 4,
+  tags        text not null default '',
+  content     text not null default '',
+  youtube     text not null default '',
+  spotify     text not null default '',
+  created_by  uuid references auth.users default auth.uid(),
+  created_at  timestamptz not null default now(),
+  updated_at  timestamptz not null default now()
+);
+create index if not exists songs_ministry_idx on public.songs (ministry_id);
+
+-- cultos / ensaios
+create table if not exists public.events (
+  id                uuid primary key default gen_random_uuid(),
+  ministry_id       uuid not null references public.ministries on delete cascade,
+  title             text not null default 'Culto',
+  starts_at         timestamptz not null,
+  arrival_at        timestamptz,
+  rehearsal_at      timestamptz,
+  location          text not null default '',
+  youtube_playlist  text not null default '',
+  spotify_playlist  text not null default '',
+  notes             text not null default '',
+  published         boolean not null default false,   -- só aparece para a equipe depois de "Enviar"
+  created_by        uuid references auth.users default auth.uid(),
+  created_at        timestamptz not null default now(),
+  updated_at        timestamptz not null default now()
+);
+create index if not exists events_ministry_idx on public.events (ministry_id, starts_at);
+
+-- músicas de cada culto, na ordem
+create table if not exists public.event_songs (
+  id          uuid primary key default gen_random_uuid(),
+  event_id    uuid not null references public.events on delete cascade,
+  song_id     uuid not null references public.songs on delete cascade,
+  position    int  not null default 0,
+  transpose   int  not null default 0,
+  note        text not null default '',               -- ex.: "repetir refrão 2x"
+  youtube     text not null default '',
+  spotify     text not null default ''
+);
+create index if not exists event_songs_event_idx on public.event_songs (event_id, position);
+
+-- escala: quem toca o quê em cada culto
+create table if not exists public.event_team (
+  event_id     uuid not null references public.events on delete cascade,
+  user_id      uuid not null references auth.users on delete cascade,
+  function     text not null,                          -- ex.: Violão
+  status       text not null default 'pending' check (status in ('pending', 'confirmed', 'declined')),
+  responded_at timestamptz,
+  primary key (event_id, user_id, function)
+);
+
+-- mural (avisos e devocionais, mão única)
+create table if not exists public.posts (
+  id          uuid primary key default gen_random_uuid(),
+  ministry_id uuid not null references public.ministries on delete cascade,
+  kind        text not null default 'aviso' check (kind in ('aviso', 'devocional')),
+  title       text not null,
+  body        text not null default '',
+  verse       text not null default '',
+  audience    text not null default 'todos' check (audience in ('todos', 'vocais', 'banda')),
+  pinned      boolean not null default false,
+  created_by  uuid references auth.users default auth.uid(),
+  created_at  timestamptz not null default now()
+);
+create index if not exists posts_ministry_idx on public.posts (ministry_id, created_at desc);
+
+-- ---------------------------------------------------------------- funções auxiliares
+-- (security definer = rodam com permissão do dono, evitando recursão nas regras)
+
+create or replace function public.is_member(m uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from members where ministry_id = m and user_id = auth.uid() and active);
+$$;
+
+create or replace function public.is_leader(m uuid) returns boolean
+language sql stable security definer set search_path = public as $$
+  select exists (select 1 from members where ministry_id = m and user_id = auth.uid() and active and role = 'leader');
+$$;
+
+create or replace function public.event_ministry(e uuid) returns uuid
+language sql stable security definer set search_path = public as $$
+  select ministry_id from events where id = e;
+$$;
+
+-- o integrante vê o post? (todos / vocais / banda)
+create or replace function public.sees_post(m uuid, aud text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select case
+    when aud = 'todos' then is_member(m)
+    when is_leader(m) then true
+    when aud = 'vocais' then exists (select 1 from members where ministry_id = m and user_id = auth.uid() and active
+                                      and ('Vocal' = any(functions) or 'Ministrante' = any(functions)))
+    when aud = 'banda' then exists (select 1 from members where ministry_id = m and user_id = auth.uid() and active
+                                      and exists (select 1 from unnest(functions) f where f not in ('Vocal', 'Ministrante')))
+    else false end;
+$$;
+
+-- cria um ministério e torna quem criou o líder
+create or replace function public.create_ministry(p_name text) returns public.ministries
+language plpgsql security definer set search_path = public as $$
+declare m ministries;
+begin
+  if auth.uid() is null then raise exception 'not authenticated'; end if;
+  insert into ministries (name, created_by) values (trim(p_name), auth.uid()) returning * into m;
+  insert into members (ministry_id, user_id, role, functions) values (m.id, auth.uid(), 'leader', '{Ministrante}');
+  return m;
+end $$;
+
+-- entra num ministério pelo código de convite
+create or replace function public.join_ministry(p_code text) returns uuid
+language plpgsql security definer set search_path = public as $$
+declare mid uuid;
+begin
+  if auth.uid() is null then raise exception 'not authenticated'; end if;
+  select id into mid from ministries where join_code = upper(trim(p_code));
+  if mid is null then raise exception 'invalid code'; end if;
+  insert into members (ministry_id, user_id) values (mid, auth.uid())
+    on conflict (ministry_id, user_id) do update set active = true;
+  return mid;
+end $$;
+
+-- integrante confirma ou recusa a escala (só a própria)
+create or replace function public.respond_event(p_event uuid, p_status text) returns void
+language plpgsql security definer set search_path = public as $$
+begin
+  if p_status not in ('confirmed', 'declined', 'pending') then raise exception 'invalid status'; end if;
+  update event_team set status = p_status, responded_at = now()
+   where event_id = p_event and user_id = auth.uid();
+end $$;
+
+-- novo perfil automático no cadastro
+create or replace function public.handle_new_user() returns trigger
+language plpgsql security definer set search_path = public as $$
+begin
+  insert into profiles (id, name) values (new.id, coalesce(new.raw_user_meta_data ->> 'name', ''))
+    on conflict (id) do nothing;
+  return new;
+end $$;
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created after insert on auth.users
+  for each row execute function public.handle_new_user();
+
+-- updated_at automático
+create or replace function public.touch_updated_at() returns trigger language plpgsql as $$
+begin new.updated_at = now(); return new; end $$;
+drop trigger if exists songs_touch on public.songs;
+create trigger songs_touch before update on public.songs for each row execute function public.touch_updated_at();
+drop trigger if exists events_touch on public.events;
+create trigger events_touch before update on public.events for each row execute function public.touch_updated_at();
+
+-- ---------------------------------------------------------------- regras de acesso (RLS)
+
+alter table public.profiles    enable row level security;
+alter table public.ministries  enable row level security;
+alter table public.members     enable row level security;
+alter table public.songs       enable row level security;
+alter table public.events      enable row level security;
+alter table public.event_songs enable row level security;
+alter table public.event_team  enable row level security;
+alter table public.posts       enable row level security;
+
+-- apaga as regras antigas para poder rodar o script de novo
+do $$ declare r record; begin
+  for r in select policyname, tablename from pg_policies where schemaname = 'public'
+           and tablename in ('profiles','ministries','members','songs','events','event_songs','event_team','posts')
+  loop execute format('drop policy %I on public.%I', r.policyname, r.tablename); end loop;
+end $$;
+
+-- perfis: eu e quem está no mesmo ministério
+create policy profiles_select on public.profiles for select using (
+  id = auth.uid() or exists (
+    select 1 from members a join members b on a.ministry_id = b.ministry_id
+    where a.user_id = auth.uid() and b.user_id = profiles.id));
+create policy profiles_update on public.profiles for update using (id = auth.uid());
+
+-- ministério: membros veem, líder edita
+create policy ministries_select on public.ministries for select using (is_member(id));
+create policy ministries_update on public.ministries for update using (is_leader(id));
+
+-- membros: membros veem a equipe, líder gerencia
+create policy members_select on public.members for select using (is_member(ministry_id));
+create policy members_update on public.members for update using (is_leader(ministry_id));
+create policy members_delete on public.members for delete using (is_leader(ministry_id) or user_id = auth.uid());
+
+-- músicas: todos do ministério veem, líder cadastra/edita
+create policy songs_select on public.songs for select using (is_member(ministry_id));
+create policy songs_write  on public.songs for all using (is_leader(ministry_id)) with check (is_leader(ministry_id));
+
+-- cultos: equipe vê os publicados, líder vê e edita todos
+create policy events_select on public.events for select using (is_leader(ministry_id) or (published and is_member(ministry_id)));
+create policy events_write  on public.events for all using (is_leader(ministry_id)) with check (is_leader(ministry_id));
+
+create policy event_songs_select on public.event_songs for select using (is_member(event_ministry(event_id)));
+create policy event_songs_write  on public.event_songs for all
+  using (is_leader(event_ministry(event_id))) with check (is_leader(event_ministry(event_id)));
+
+create policy event_team_select on public.event_team for select using (is_member(event_ministry(event_id)));
+create policy event_team_write  on public.event_team for all
+  using (is_leader(event_ministry(event_id))) with check (is_leader(event_ministry(event_id)));
+
+-- mural: cada um vê o que é para ele, líder publica
+create policy posts_select on public.posts for select using (sees_post(ministry_id, audience));
+create policy posts_write  on public.posts for all using (is_leader(ministry_id)) with check (is_leader(ministry_id));
+
+-- permissões das funções para usuários logados
+grant execute on function public.create_ministry(text) to authenticated;
+grant execute on function public.join_ministry(text)   to authenticated;
+grant execute on function public.respond_event(uuid, text) to authenticated;
