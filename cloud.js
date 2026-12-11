@@ -62,6 +62,7 @@ function cloudForget() {
   localStorage.removeItem('cifras.next');
   // músicas do ministério saem do aparelho; as que eram só locais continuam
   db.songs = db.songs.filter(s => !s.remote);
+  db.sets = db.sets.filter(s => !s.remote);
   saveDB();
 }
 
@@ -100,6 +101,7 @@ async function cloudLeaveMinistry() {
   if (error) throw error;
   cloud.ministry = null; cloud.role = null; cloud.functions = [];
   db.songs = db.songs.filter(s => !s.remote);
+  db.sets = db.sets.filter(s => !s.remote);
   saveDB(); cloudSave();
 }
 async function cloudMembers() {
@@ -208,6 +210,7 @@ async function syncSongs() {
     const local = Object.fromEntries(db.songs.map(s => [s.id, s]));
     const remote = data.map(r => rowToSong(r, local[r.id]));
     db.songs = [...db.songs.filter(s => !s.remote), ...remote];
+    await syncSets();
     cloud.lastSync = Date.now();
     saveDB(); cloudSave();
   } finally {
@@ -231,18 +234,118 @@ async function cloudDeleteSong(id) {
   if (error) throw error;
 }
 
-// envia as músicas que estão só neste aparelho para o ministério (líder)
+// envia uma música local para o ministério e troca o id dela nos repertórios
+async function cloudUploadSong(s) {
+  const saved = await cloudSaveSong(s);
+  db.sets.forEach(st => st.items.forEach(it => { if (it.songId === s.id) it.songId = saved.id; }));
+  db.songs = db.songs.filter(x => x.id !== s.id);
+  db.songs.push(saved);
+  saveDB();
+  return saved;
+}
+
+// envia as músicas e os repertórios que estão só neste aparelho para o ministério (líder)
 async function cloudUploadLocalSongs(onProgress) {
   const locals = db.songs.filter(s => !s.remote);
+  const sets = db.sets.filter(st => !st.remote);
+  const total = locals.length + sets.length;
   let done = 0;
-  for (const s of locals) {
-    const saved = await cloudSaveSong(s);
-    // troca o id nos repertórios locais
-    db.sets.forEach(st => st.items.forEach(it => { if (it.songId === s.id) it.songId = saved.id; }));
-    db.songs = db.songs.filter(x => x.id !== s.id);
-    db.songs.push(saved);
-    saveDB();
-    onProgress && onProgress(++done, locals.length);
+  for (const s of locals) { await cloudUploadSong(s); onProgress && onProgress(++done, total); }
+  for (const st of sets) { await cloudUploadSet(st); onProgress && onProgress(++done, total); }
+  return { songs: locals.length, sets: sets.length };
+}
+
+// ---------------------------------------------------------------- repertórios = cultos (events)
+// no ministério, cada repertório é um culto: todos veem, só líderes editam
+const eventToSet = (ev, rows, local) => {
+  const oldItems = local?.items || [];
+  return {
+    id: ev.id, remote: true,
+    name: ev.title, date: localDate(new Date(ev.starts_at)), notes: ev.notes || '',
+    startsAt: ev.starts_at, published: ev.published,
+    items: rows.sort((a, b) => a.position - b.position).map((r, i) => ({
+      songId: r.song_id, tp: r.transpose,
+      capo: (oldItems.find(o => o.rowId === r.id) || oldItems[i] || {}).capo || 0, // capo é pessoal
+      rowId: r.id,
+    })),
+  };
+};
+
+async function syncSets() {
+  if (!inMinistry()) return;
+  const { data: evs, error } = await cloud.sb.from('events').select('*').eq('ministry_id', cloud.ministry.id);
+  if (error) throw error;
+  const ids = evs.map(e => e.id);
+  let rows = [];
+  if (ids.length) {
+    const r = await cloud.sb.from('event_songs').select('*').in('event_id', ids);
+    if (r.error) throw r.error;
+    rows = r.data;
   }
-  return done;
+  const local = Object.fromEntries(db.sets.map(s => [s.id, s]));
+  const remote = evs.map(ev => eventToSet(ev, rows.filter(r => r.event_id === ev.id), local[ev.id]));
+  db.sets = [...db.sets.filter(s => !s.remote), ...remote];
+  saveDB();
+}
+
+// horário do culto: mantém a hora já marcada; se não houver, 19:00
+function setStartsAt(st) {
+  const time = st.startsAt ? new Date(st.startsAt).toTimeString().slice(0, 5) : '19:00';
+  const d = st.date || localDate();
+  return new Date(`${d}T${time}:00`).toISOString();
+}
+
+// grava o repertório no ministério (cria o culto se ainda não existir)
+async function cloudSaveSet(st) {
+  // músicas que ainda estão só no aparelho sobem antes
+  for (const it of st.items) {
+    const s = db.songs.find(x => x.id === it.songId);
+    if (s && !s.remote) await cloudUploadSong(s);
+  }
+  const row = { ministry_id: cloud.ministry.id, title: st.name || 'Culto', notes: st.notes || '', starts_at: setStartsAt(st) };
+  let ev;
+  if (st.remote) {
+    const r = await cloud.sb.from('events').update(row).eq('id', st.id).select().single();
+    if (r.error) throw r.error;
+    ev = r.data;
+  } else {
+    const r = await cloud.sb.from('events').insert({ ...row, published: true }).select().single();
+    if (r.error) throw r.error;
+    ev = r.data;
+  }
+  const del = await cloud.sb.from('event_songs').delete().eq('event_id', ev.id);
+  if (del.error) throw del.error;
+  let rows = [];
+  if (st.items.length) {
+    const ins = await cloud.sb.from('event_songs')
+      .insert(st.items.map((it, i) => ({ event_id: ev.id, song_id: it.songId, position: i, transpose: it.tp || 0 })))
+      .select();
+    if (ins.error) throw ins.error;
+    rows = ins.data;
+  }
+  const saved = eventToSet(ev, rows, st);
+  // atualiza o mesmo objeto (a tela aberta continua apontando para ele)
+  const target = db.sets.find(x => x.id === st.id) || db.sets.find(x => x.id === saved.id) || st;
+  Object.assign(target, saved);
+  db.sets = db.sets.filter(x => x === target || (x.id !== saved.id && x.id !== st.id));
+  if (!db.sets.includes(target)) db.sets.push(target);
+  saveDB();
+  return target;
+}
+
+// repertório local que sobe: se já existe culto no mesmo dia, junta nele
+async function cloudUploadSet(st) {
+  await syncSets(); // conhece os cultos que já existem antes de decidir
+  const same = db.sets.find(x => x.remote && x.date === st.date);
+  if (same) {
+    const merged = { ...same, notes: same.notes || st.notes, items: [...same.items, ...st.items.filter(it => !same.items.some(o => o.songId === it.songId))] };
+    db.sets = db.sets.filter(x => x.id !== st.id);
+    return cloudSaveSet(merged);
+  }
+  return cloudSaveSet(st);
+}
+
+async function cloudDeleteSet(id) {
+  const { error } = await cloud.sb.from('events').delete().eq('id', id);
+  if (error) throw error;
 }

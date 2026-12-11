@@ -568,6 +568,11 @@ function viewSong(id, q) {
     v = ((v % 12) + 18) % 12 - 6; // mantém entre -6 e +5
     if (item) item.tp = v; else song.tp = v;
     saveDB();
+    // o tom do repertório do ministério vale para toda a equipe (o líder decide)
+    if (item && set.remote && isLeader()) {
+      clearTimeout(setSemis.t);
+      setSemis.t = setTimeout(() => cloudSaveSet(set).catch(err => toast(cloudError(err))), 1500);
+    }
   };
   const getCapo = () => (item ? item.capo : song.capo) || 0;
   const setCapo = v => { if (item) item.capo = v; else song.capo = v; saveDB(); };
@@ -950,25 +955,44 @@ const fmtDate = d => d ? new Date(d + 'T12:00:00').toLocaleDateString('pt-BR', {
 
 function viewSets() {
   setShell({ title: 'Repertórios', tab: 'sets' });
-  const sets = db.sets.slice().sort((a, b) => (b.date || '').localeCompare(a.date || ''));
-  view.innerHTML = `
-    <ul class="list">
-      ${sets.length ? sets.map(st => `
+  const draw = () => {
+    if (location.hash !== '#/sets') return;
+    const today = localDate();
+    // próximos primeiro (do mais perto ao mais longe), depois os que já passaram
+    const next = db.sets.filter(s => (s.date || '9') >= today).sort((a, b) => (a.date || '9').localeCompare(b.date || '9'));
+    const past = db.sets.filter(s => s.date && s.date < today).sort((a, b) => b.date.localeCompare(a.date));
+    const li = st => `
         <li><a class="item" href="#/set/${st.id}">
           <div class="info"><div class="t">${esc(st.name || 'Repertório')}</div>
-          <div class="s">${esc(fmtDate(st.date))} · ${st.items.length} música(s)</div></div>
+          <div class="s">${inMinistry() && !st.remote ? '📱 só neste aparelho · ' : ''}${esc(fmtDate(st.date))} · ${st.items.length} música(s)</div></div>
           <span class="muted">›</span>
-        </a></li>`).join('')
-        : '<li class="empty">Nenhum repertório ainda.<br>Crie um para o próximo culto com o botão +.</li>'}
-    </ul>`;
+        </a></li>`;
+    view.innerHTML = `
+      ${inMinistry() ? `<div class="sync-line"><span>👥 ${esc(cloud.ministry.name)}</span><button class="link-btn" id="syncBtn">↻ Atualizar</button></div>` : ''}
+      <ul class="list">
+        ${next.length || past.length ? next.map(li).join('') + (past.length ? `<li class="muted small" style="padding:12px 4px 4px">Já passaram</li>${past.map(li).join('')}` : '')
+          : `<li class="empty">Nenhum repertório ainda.${!inMinistry() || isLeader() ? '<br>Crie um para o próximo culto com o botão +.' : ''}</li>`}
+      </ul>`;
+    $('#syncBtn')?.addEventListener('click', () => doSync(true));
+  };
+  const doSync = async manual => {
+    try { await syncSongs(); draw(); if (manual) toast('Repertórios atualizados'); }
+    catch (err) { if (manual) toast(cloudError(err)); }
+  };
+  draw();
+  if (inMinistry()) doSync(false);
+
+  if (inMinistry() && !isLeader()) return; // integrantes só veem
   const fab = document.createElement('button');
   fab.className = 'fab'; fab.textContent = '+'; fab.title = 'Novo repertório';
-  fab.onclick = () => {
+  fab.onclick = async () => {
     const today = new Date();
     const sunday = new Date(today); sunday.setDate(today.getDate() + ((7 - today.getDay()) % 7));
-    const date = sunday.toISOString().slice(0, 10);
-    const st = { id: uid(), name: 'Culto de domingo', date, notes: '', items: [] };
+    const st = { id: uid(), name: 'Culto de domingo', date: localDate(sunday), notes: '', items: [] };
     db.sets.push(st); saveDB();
+    if (isLeader()) {
+      try { await cloudSaveSet(st); } catch (err) { toast(cloudError(err)); }
+    }
     location.hash = `#/set/${st.id}`;
   };
   document.body.appendChild(fab);
@@ -981,24 +1005,48 @@ function viewSet(id) {
     title: st.name || 'Repertório', back: '#/sets', tab: 'sets',
     actions: `<button class="icon-btn" id="shareBtn" title="Compartilhar">📤</button>`,
   });
+  const canEdit = !st.remote || isLeader();
+  const ro = canEdit ? '' : 'readonly';
   view.innerHTML = `
     <div class="stack">
+      ${st.remote ? `<p class="muted small" style="margin:0" id="cloudLine">👥 ${isLeader() ? 'Compartilhado com a equipe · as mudanças são salvas sozinhas' : 'Repertório do ministério'}</p>`
+        : (isLeader() ? `<p class="muted small" style="margin:0">📱 Só neste aparelho · <button class="link-btn" id="shareSet">Enviar para a equipe</button></p>` : '')}
       <div class="grid2">
-        <label class="field">Nome<input id="stName" value="${esc(st.name)}"></label>
-        <label class="field">Data<input id="stDate" type="date" value="${esc(st.date)}"></label>
+        <label class="field">Nome<input id="stName" value="${esc(st.name)}" ${ro}></label>
+        <label class="field">Data<input id="stDate" type="date" value="${esc(st.date)}" ${ro}></label>
       </div>
-      <label class="field">Observações (escala, ensaio…)<textarea id="stNotes" rows="2">${esc(st.notes)}</textarea></label>
+      ${canEdit || st.notes ? `<label class="field">Observações (escala, ensaio…)<textarea id="stNotes" rows="2" ${ro}>${esc(st.notes)}</textarea></label>` : ''}
       <div class="row">
         <button class="btn primary" id="playBtn">▶ Abrir repertório</button>
-        <button class="btn" id="addBtn">+ Adicionar música</button>
+        ${canEdit ? '<button class="btn" id="addBtn">+ Adicionar música</button>' : ''}
         <button class="btn" id="pdfBtn">📄 PDF</button>
       </div>
       <ul class="list" id="items"></ul>
-      <div class="row"><span class="grow"></span><button class="btn danger sm" id="delSet">Excluir repertório</button></div>
+      ${canEdit ? '<div class="row"><span class="grow"></span><button class="btn danger sm" id="delSet">Excluir repertório</button></div>' : ''}
     </div>`;
 
-  const persist = () => { st.name = $('#stName').value.trim(); st.date = $('#stDate').value; st.notes = $('#stNotes').value; saveDB(); $('#title').textContent = st.name || 'Repertório'; };
-  ['stName', 'stDate', 'stNotes'].forEach(i => { $('#' + i).oninput = persist; });
+  // repertório do ministério: salva na nuvem um pouco depois da última mudança
+  let cloudTimer = null;
+  const pushCloud = () => {
+    if (!st.remote || !isLeader()) return;
+    clearTimeout(cloudTimer);
+    $('#cloudLine') && ($('#cloudLine').textContent = '👥 Salvando…');
+    cloudTimer = setTimeout(async () => {
+      try { await cloudSaveSet(st); $('#cloudLine') && ($('#cloudLine').textContent = '👥 Compartilhado com a equipe · salvo ✓'); }
+      catch (err) { toast(cloudError(err)); $('#cloudLine') && ($('#cloudLine').textContent = '⚠️ Não salvou na nuvem: ' + cloudError(err)); }
+    }, 1200);
+  };
+  const persist = () => {
+    st.name = $('#stName').value.trim(); st.date = $('#stDate').value; st.notes = $('#stNotes')?.value || '';
+    saveDB(); $('#title').textContent = st.name || 'Repertório'; pushCloud();
+  };
+  if (canEdit) ['stName', 'stDate', 'stNotes'].forEach(i => { if ($('#' + i)) $('#' + i).oninput = persist; });
+  $('#shareSet')?.addEventListener('click', e => busy(e.target, null, async () => {
+    const saved = await cloudUploadSet(st);
+    toast('Repertório enviado para a equipe');
+    location.hash = `#/set/${saved.id}`;
+    if (saved.id === st.id) route();
+  }));
 
   const drawItems = () => {
     st.items = st.items.filter(it => getSong(it.songId));
@@ -1009,9 +1057,9 @@ function viewSet(id) {
         <span class="num">${i + 1}</span>
         <div class="info" data-open="${i}"><div class="t">${esc(s.title)}</div><div class="s">${esc(s.artist || '')}</div></div>
         ${k ? `<span class="badge">${esc(k)}</span>` : ''}
-        <button class="icon-btn" data-up="${i}" ${i === 0 ? 'disabled' : ''} aria-label="Subir">↑</button>
+        ${canEdit ? `<button class="icon-btn" data-up="${i}" ${i === 0 ? 'disabled' : ''} aria-label="Subir">↑</button>
         <button class="icon-btn" data-down="${i}" ${i === st.items.length - 1 ? 'disabled' : ''} aria-label="Descer">↓</button>
-        <button class="icon-btn" data-rm="${i}" aria-label="Remover">✕</button>
+        <button class="icon-btn" data-rm="${i}" aria-label="Remover">✕</button>` : ''}
       </li>`;
     }).join('') : '<li class="empty">Nenhuma música neste repertório.</li>';
   };
@@ -1023,25 +1071,28 @@ function viewSet(id) {
     if (d.up !== undefined) { const i = +d.up; [st.items[i - 1], st.items[i]] = [st.items[i], st.items[i - 1]]; }
     if (d.down !== undefined) { const i = +d.down; [st.items[i + 1], st.items[i]] = [st.items[i], st.items[i + 1]]; }
     if (d.rm !== undefined) st.items.splice(+d.rm, 1);
-    saveDB(); drawItems();
+    saveDB(); drawItems(); pushCloud();
   };
   $('#playBtn').onclick = () => {
     if (!st.items.length) { toast('Adicione músicas primeiro'); return; }
     location.hash = `#/song/${st.items[0].songId}?set=${st.id}&i=0`;
   };
-  $('#addBtn').onclick = () => openPicker(song => {
+  $('#addBtn')?.addEventListener('click', () => openPicker(song => {
     st.items.push({ songId: song.id, tp: song.tp || 0 });
-    saveDB(); drawItems(); toast(`"${song.title}" adicionada`);
-  });
+    saveDB(); drawItems(); toast(`"${song.title}" adicionada`); pushCloud();
+  }));
   $('#pdfBtn').onclick = () => {
     if (!st.items.length) { toast('Adicione músicas primeiro'); return; }
     printSet(st);
   };
-  $('#delSet').onclick = () => {
-    if (!confirm(`Excluir o repertório "${st.name}"? As músicas continuam salvas.`)) return;
+  $('#delSet')?.addEventListener('click', async () => {
+    if (!confirm(`Excluir o repertório "${st.name}"?${st.remote ? ' Ele some para toda a equipe, junto com a escala desse culto.' : ''} As músicas continuam salvas.`)) return;
+    if (st.remote) {
+      try { clearTimeout(cloudTimer); await cloudDeleteSet(st.id); } catch (err) { toast(cloudError(err)); return; }
+    }
     db.sets = db.sets.filter(x => x.id !== st.id); saveDB();
     location.hash = '#/sets';
-  };
+  });
   $('#shareBtn').onclick = async () => {
     const lines = [`${st.name} — ${fmtDate(st.date)}`, ''];
     st.items.forEach((it, i) => {
@@ -1193,6 +1244,7 @@ function drawNoMinistry() {
 async function drawMinistry() {
   const leader = isLeader();
   const localCount = db.songs.filter(s => !s.remote).length;
+  const localSets = db.sets.filter(s => !s.remote).length;
   view.innerHTML = `
     <div class="stack narrow">
       <div class="card">
@@ -1206,9 +1258,9 @@ async function drawMinistry() {
         <div class="row"><span class="code-box">${esc(cloud.ministry.join_code)}</span><span class="grow"></span><button class="btn primary" id="shareInvite">📤 Enviar convite</button></div>
         <p class="muted small" style="margin:0">Cada pessoa abre o app, cria a conta, digita o código e escolhe o próprio nome na lista.</p>
       </div>` : ''}
-      ${leader && localCount ? `<div class="card stack">
-        <h2>Músicas só neste aparelho</h2>
-        <p class="muted small" style="margin:0">Você tem ${localCount} música(s) que a equipe ainda não vê.</p>
+      ${leader && (localCount || localSets) ? `<div class="card stack">
+        <h2>Só neste aparelho</h2>
+        <p class="muted small" style="margin:0">Você tem ${[localCount ? `${localCount} música(s)` : '', localSets ? `${localSets} repertório(s)` : ''].filter(Boolean).join(' e ')} que a equipe ainda não vê.</p>
         <button class="btn primary" id="uploadBtn">⬆ Enviar para o ministério</button>
       </div>` : ''}
       <div class="card stack">
@@ -1237,7 +1289,7 @@ async function drawMinistry() {
   });
   $('#uploadBtn')?.addEventListener('click', e => busy(e.target, null, async () => {
     const n = await cloudUploadLocalSongs((d, t) => { e.target.textContent = `Enviando ${d}/${t}…`; });
-    toast(`${n} música(s) enviadas`);
+    toast(`Enviado: ${n.songs} música(s) e ${n.sets} repertório(s)`);
     drawMinistry();
   }));
 
