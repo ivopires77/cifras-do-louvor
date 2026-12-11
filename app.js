@@ -336,6 +336,7 @@ function route() {
     case 'sets': return viewSets();
     case 'set': return viewSet(p1);
     case 'settings': return viewSettings();
+    case 'conta': return viewAccount();
     default: location.hash = '#/';
   }
 }
@@ -344,15 +345,28 @@ window.addEventListener('hashchange', route);
 // ============================================================ lista de músicas
 function viewSongs() {
   setShell({ title: 'Cifras do Louvor', tab: 'songs' });
+  const banner = !cloud.sb ? ''
+    : !cloud.user ? `<a class="banner" href="#/conta">👥 Entre na sua conta para receber as músicas do seu ministério <span>›</span></a>`
+    : !cloud.ministry ? `<a class="banner" href="#/conta">⛪ Entre no seu ministério com o código de convite <span>›</span></a>`
+    : `<div class="sync-line"><span>⛪ ${esc(cloud.ministry.name)}</span><button class="link-btn" id="syncBtn">↻ Atualizar</button></div>`;
   view.innerHTML = `
     <div class="stack">
+      ${banner}
       <input class="search" id="q" type="search" placeholder="Buscar por título, artista ou trecho da letra…" autocomplete="off">
       <ul class="list" id="songList"></ul>
     </div>`;
-  const fab = document.createElement('button');
-  fab.className = 'fab'; fab.textContent = '+'; fab.title = 'Nova música';
-  fab.onclick = () => { location.hash = '#/new'; };
-  document.body.appendChild(fab);
+  if (!inMinistry() || isLeader()) {
+    const fab = document.createElement('button');
+    fab.className = 'fab'; fab.textContent = '+'; fab.title = 'Nova música';
+    fab.onclick = () => { location.hash = '#/new'; };
+    document.body.appendChild(fab);
+  }
+  const doSync = async (manual) => {
+    try { await syncSongs(); if (location.hash === '' || location.hash === '#/') draw(); if (manual) toast('Músicas atualizadas'); }
+    catch (err) { if (manual) toast(cloudError(err)); }
+  };
+  $('#syncBtn')?.addEventListener('click', () => doSync(true));
+  if (inMinistry() && Date.now() - (cloud.lastSync || 0) > 60000) doSync(false);
 
   const input = $('#q');
   input.value = viewSongs.lastQuery || '';
@@ -364,7 +378,7 @@ function viewSongs() {
     $('#songList').innerHTML = songs.length ? songs.map(s => {
       const flats = useFlats(s, s.tp || 0);
       return `<li><a class="item" href="#/song/${s.id}">
-        <div class="info"><div class="t">${esc(s.title)}</div><div class="s">${esc(s.artist || '—')}</div></div>
+        <div class="info"><div class="t">${esc(s.title)}</div><div class="s">${inMinistry() && !s.remote ? '📱 só neste aparelho · ' : ''}${esc(s.artist || '—')}</div></div>
         ${s.key ? `<span class="badge">${esc(transposeKey(s.key, s.tp || 0, flats))}</span>` : ''}
       </a></li>`;
     }).join('') : `<li class="empty">${db.songs.length ? 'Nenhuma música encontrada.' : 'Nenhuma música ainda. Toque em + para adicionar.'}</li>`;
@@ -394,7 +408,7 @@ function viewSong(id, q) {
   setShell({
     title: song.title, back, songMode: true,
     actions: `<button class="icon-btn" id="printBtn" title="Salvar PDF / imprimir">📄</button>
-      <a class="icon-btn" href="#/edit/${song.id}" title="Editar">✏️</a>`,
+      ${canEditSong(song) ? `<a class="icon-btn" href="#/edit/${song.id}" title="Editar">✏️</a>` : ''}`,
   });
   $('#printBtn').onclick = () => printHTML(songPrintHTML(song, getSemis(), prefs.showChords, '', getCapo()));
 
@@ -508,7 +522,12 @@ function viewSong(id, q) {
   metro.onBeat = b => {
     $$('#dots span').forEach((d, i) => { d.className = i === b ? (b === 0 ? 'on accent' : 'on') : ''; });
   };
-  const saveBpm = () => { song.bpm = String(metro.bpm); song.sig = metro.beats; saveDB(); $('#bpmInfo').textContent = `♩ ${song.bpm} BPM`; };
+  let bpmTimer = null;
+  const saveBpm = () => {
+    song.bpm = String(metro.bpm); song.sig = metro.beats; saveDB();
+    $('#bpmInfo').textContent = `♩ ${song.bpm} BPM`;
+    if (song.remote && isLeader()) { clearTimeout(bpmTimer); bpmTimer = setTimeout(() => cloudSaveSong(song).then(saveDB).catch(() => {}), 1200); }
+  };
   $('#sigSel').onchange = e => { metro.beats = Number(e.target.value); saveBpm(); drawMetro(); };
   $('#capoSel').onchange = e => { setCapo(Number(e.target.value)); draw(); };
 
@@ -667,6 +686,7 @@ document.addEventListener('visibilitychange', () => {
 function viewEdit(id) {
   const existing = id ? getSong(id) : null;
   if (id && !existing) { location.hash = '#/'; return; }
+  if (existing && !canEditSong(existing)) { location.hash = `#/song/${existing.id}`; return; }
   const s = existing || { title: '', artist: '', key: '', bpm: '', tags: '', content: '' };
   setShell({
     title: existing ? 'Editar música' : 'Nova música',
@@ -714,27 +734,39 @@ function viewEdit(id) {
   form.content.oninput = pv;
   pv();
 
-  form.onsubmit = e => {
+  const submitBtn = form.querySelector('[type=submit]');
+  form.onsubmit = async e => {
     e.preventDefault();
     const data = Object.fromEntries(new FormData(form));
     for (const k in data) data[k] = data[k].trim ? (k === 'content' ? data[k].replace(/\s+$/, '') : data[k].trim()) : data[k];
     if (!data.key) data.key = detectKey(data.content);
-    if (existing) {
-      if (existing.key !== data.key) existing.tp = 0;
-      Object.assign(existing, data, { updatedAt: Date.now() });
-      saveDB(); toast('Música salva');
-      location.hash = `#/song/${existing.id}`;
-    } else {
-      const song = { id: uid(), tp: 0, createdAt: Date.now(), updatedAt: Date.now(), ...data };
-      db.songs.push(song);
-      saveDB(); toast('Música adicionada');
-      location.hash = `#/song/${song.id}`;
+    submitBtn.disabled = true;
+    try {
+      if (existing) {
+        if (existing.key !== data.key) existing.tp = 0;
+        Object.assign(existing, data, { updatedAt: Date.now() });
+        if (existing.remote) await cloudSaveSong(existing);
+        saveDB(); toast('Música salva');
+        location.hash = `#/song/${existing.id}`;
+      } else {
+        let song = { id: uid(), tp: 0, createdAt: Date.now(), updatedAt: Date.now(), ...data };
+        if (isLeader()) song = await cloudSaveSong(song); // vai direto para o ministério
+        db.songs.push(song);
+        saveDB(); toast(song.remote ? 'Música adicionada ao ministério' : 'Música adicionada');
+        location.hash = `#/song/${song.id}`;
+      }
+    } catch (err) {
+      toast(cloudError(err));
+      submitBtn.disabled = false;
     }
   };
-  $('#delBtn')?.addEventListener('click', () => {
+  $('#delBtn')?.addEventListener('click', async () => {
     const used = db.sets.filter(st => st.items.some(it => it.songId === existing.id));
-    const msg = `Excluir "${existing.title}"?` + (used.length ? `\nEla também sai de ${used.length} repertório(s).` : '');
+    const msg = `Excluir "${existing.title}"?` + (existing.remote ? '\nEla sai do ministério para todos.' : '') + (used.length ? `\nEla também sai de ${used.length} repertório(s).` : '');
     if (!confirm(msg)) return;
+    if (existing.remote) {
+      try { await cloudDeleteSong(existing.id); } catch (err) { toast(cloudError(err)); return; }
+    }
     db.songs = db.songs.filter(x => x.id !== existing.id);
     used.forEach(st => { st.items = st.items.filter(it => it.songId !== existing.id); });
     saveDB(); toast('Música excluída');
@@ -884,6 +916,232 @@ function openPicker(onPick) {
   input.focus();
 }
 
+// ============================================================ conta e ministério
+const chips = arr => (arr || []).map(f => `<span class="chip">${esc(f)}</span>`).join('');
+
+function viewAccount() {
+  setShell({ title: 'Ministério', tab: 'account' });
+  if (!cloud.sb) {
+    view.innerHTML = `<div class="empty">Não foi possível falar com o servidor.<br>Verifique a internet.<br><br><button class="btn" onclick="location.reload()">Tentar de novo</button></div>`;
+    return;
+  }
+  if (!cloud.user) return drawAuth('login');
+  if (!cloud.ministry) return drawNoMinistry();
+  return drawMinistry();
+}
+
+// botão que mostra "Aguarde…" e erros embaixo do formulário
+async function busy(btn, msgEl, fn) {
+  const label = btn.textContent;
+  btn.disabled = true; btn.textContent = 'Aguarde…';
+  if (msgEl) { msgEl.textContent = ''; msgEl.classList.remove('err'); }
+  try { return await fn(); }
+  catch (err) { if (msgEl) { msgEl.textContent = cloudError(err); msgEl.classList.add('err'); } else toast(cloudError(err)); }
+  finally { btn.disabled = false; btn.textContent = label; }
+}
+
+function drawAuth(mode) {
+  const signup = mode === 'signup';
+  view.innerHTML = `
+    <div class="stack narrow">
+      <div class="card stack">
+        <div class="seg"><button data-m="login" class="${signup ? '' : 'on'}">Entrar</button><button data-m="signup" class="${signup ? 'on' : ''}">Criar conta</button></div>
+        <form id="authForm" class="stack">
+          ${signup ? '<label class="field">Seu nome<input name="nm" required autocomplete="name" placeholder="Como a equipe te chama"></label>' : ''}
+          <label class="field">E-mail<input name="email" type="email" required autocomplete="email" inputmode="email"></label>
+          <label class="field">Senha<input name="password" type="password" required minlength="6" autocomplete="${signup ? 'new-password' : 'current-password'}" placeholder="${signup ? 'Pelo menos 6 caracteres' : ''}"></label>
+          <p class="form-msg" id="authMsg"></p>
+          <button class="btn primary" type="submit">${signup ? 'Criar conta' : 'Entrar'}</button>
+        </form>
+      </div>
+      <p class="muted small center">Com a conta você recebe as músicas, os cultos e os avisos do seu ministério.</p>
+    </div>`;
+  $$('.seg button').forEach(b => { b.onclick = () => drawAuth(b.dataset.m); });
+  const form = $('#authForm');
+  form.onsubmit = e => {
+    e.preventDefault();
+    const d = Object.fromEntries(new FormData(form));
+    busy(form.querySelector('[type=submit]'), $('#authMsg'), async () => {
+      if (signup) {
+        const r = await cloudSignUp(d.nm.trim(), d.email.trim(), d.password);
+        if (r === 'confirm') {
+          $('#authMsg').textContent = 'Conta criada! Abra o e-mail que enviamos, confirme e depois volte aqui para entrar.';
+          return;
+        }
+      } else {
+        await cloudSignIn(d.email.trim(), d.password);
+      }
+      toast(`Olá, ${cloud.user.name || 'bem-vindo'}!`);
+      viewAccount();
+    });
+  };
+}
+
+function drawNoMinistry() {
+  view.innerHTML = `
+    <div class="stack narrow">
+      <p class="muted">Olá, <b>${esc(cloud.user.name || cloud.user.email)}</b>!</p>
+      <div class="card stack">
+        <h2>Entrar no meu ministério</h2>
+        <p class="muted small" style="margin:0">Peça o código de convite ao líder do louvor.</p>
+        <form id="joinForm" class="row">
+          <input class="search grow code-input" name="code" required maxlength="6" placeholder="ABC123" autocapitalize="characters" autocomplete="off">
+          <button class="btn primary" type="submit">Entrar</button>
+        </form>
+        <p class="form-msg" id="joinMsg"></p>
+      </div>
+      <div class="card stack">
+        <h2>Sou líder e quero criar o ministério</h2>
+        <form id="createForm" class="row">
+          <input class="search grow" name="name" required placeholder="Ex.: Louvor Igreja Central">
+          <button class="btn" type="submit">Criar</button>
+        </form>
+        <p class="form-msg" id="createMsg"></p>
+      </div>
+      <button class="link-btn" id="logout">Sair da conta</button>
+    </div>`;
+  $('#joinForm').onsubmit = e => {
+    e.preventDefault();
+    busy(e.target.querySelector('button'), $('#joinMsg'), async () => {
+      await cloudJoinMinistry(e.target.code.value);
+      toast(`Você entrou em ${cloud.ministry.name}`);
+      viewAccount();
+    });
+  };
+  $('#createForm').onsubmit = e => {
+    e.preventDefault();
+    busy(e.target.querySelector('button'), $('#createMsg'), async () => {
+      await cloudCreateMinistry(e.target.elements.namedItem('name').value);
+      toast('Ministério criado!');
+      viewAccount();
+    });
+  };
+  $('#logout').onclick = async () => { await cloudSignOut(); viewAccount(); };
+}
+
+async function drawMinistry() {
+  const leader = isLeader();
+  const localCount = db.songs.filter(s => !s.remote).length;
+  view.innerHTML = `
+    <div class="stack narrow">
+      <div class="card">
+        <div class="row"><h2 class="grow" style="margin:0">⛪ ${esc(cloud.ministry.name)}</h2><span class="badge">${leader ? 'Líder' : 'Integrante'}</span></div>
+        <p style="margin:8px 0 4px"><b>${esc(cloud.user.name || cloud.user.email)}</b></p>
+        <div class="chips">${chips(cloud.functions) || '<span class="muted small">Sem função definida</span>'}</div>
+      </div>
+      <div id="claimBox"></div>
+      ${leader ? `<div class="card stack">
+        <h2>Convidar a equipe</h2>
+        <div class="row"><span class="code-box">${esc(cloud.ministry.join_code)}</span><span class="grow"></span><button class="btn primary" id="shareInvite">📤 Enviar convite</button></div>
+        <p class="muted small" style="margin:0">Cada pessoa abre o app, cria a conta, digita o código e escolhe o próprio nome na lista.</p>
+      </div>` : ''}
+      ${leader && localCount ? `<div class="card stack">
+        <h2>Músicas só neste aparelho</h2>
+        <p class="muted small" style="margin:0">Você tem ${localCount} música(s) que a equipe ainda não vê.</p>
+        <button class="btn primary" id="uploadBtn">⬆ Enviar para o ministério</button>
+      </div>` : ''}
+      <div class="card stack">
+        <div class="row"><h2 class="grow" style="margin:0">Equipe</h2><span class="muted small" id="teamCount"></span></div>
+        <ul class="list" id="team"><li class="muted small">Carregando…</li></ul>
+      </div>
+      <div class="row">
+        <button class="link-btn" id="logout">Sair da conta</button>
+        <span class="grow"></span>
+        ${leader ? '' : '<button class="link-btn danger" id="leave">Sair do ministério</button>'}
+      </div>
+    </div>`;
+
+  $('#logout').onclick = async () => { await cloudSignOut(); toast('Você saiu da conta'); viewAccount(); };
+  $('#leave')?.addEventListener('click', async () => {
+    if (!confirm(`Sair do ministério ${cloud.ministry.name}?`)) return;
+    try { await cloudLeaveMinistry(); viewAccount(); } catch (err) { toast(cloudError(err)); }
+  });
+  $('#shareInvite')?.addEventListener('click', async () => {
+    const url = location.origin + location.pathname;
+    const text = `Entre no ministério "${cloud.ministry.name}" no app Cifras do Louvor:\n${url}\n\n1. Crie sua conta\n2. Vá em Ministério e digite o código: ${cloud.ministry.join_code}\n3. Toque no seu nome na lista`;
+    try {
+      if (navigator.share) await navigator.share({ title: 'Convite', text });
+      else { await navigator.clipboard.writeText(text); toast('Convite copiado — cole no WhatsApp'); }
+    } catch (e) { /* cancelado */ }
+  });
+  $('#uploadBtn')?.addEventListener('click', e => busy(e.target, null, async () => {
+    const n = await cloudUploadLocalSongs((d, t) => { e.target.textContent = `Enviando ${d}/${t}…`; });
+    toast(`${n} música(s) enviadas`);
+    drawMinistry();
+  }));
+
+  // equipe + lista pré-cadastrada
+  try {
+    const [members, roster] = await Promise.all([cloudMembers(), cloudRoster()]);
+    if (location.hash !== '#/conta') return;
+    const byUser = Object.fromEntries(roster.filter(r => r.user_id).map(r => [r.user_id, r]));
+    const mine = byUser[cloud.user.id];
+    const free = roster.filter(r => !r.user_id);
+    if (!mine && free.length) {
+      $('#claimBox').innerHTML = `<div class="card stack highlight">
+        <h2>Quem é você na equipe?</h2>
+        <p class="muted small" style="margin:0">Toque no seu nome para receber suas funções.</p>
+        <div class="chips">${free.map(r => `<button class="chip pick" data-claim="${r.id}">${esc(r.name)}</button>`).join('')}</div>
+      </div>`;
+      $('#claimBox').onclick = e => {
+        const b = e.target.closest('[data-claim]');
+        if (!b) return;
+        const r = free.find(x => x.id === b.dataset.claim);
+        if (!confirm(`Você é ${r.name}?`)) return;
+        busy(b, null, async () => { await cloudClaimRoster(r.id); toast(`Pronto, ${r.name}!`); drawMinistry(); });
+      };
+    }
+    const rows = members.map(m => {
+      const r = byUser[m.user_id];
+      return `<li class="member" data-uid="${m.user_id}">
+        <div class="info"><div class="t">${esc(r?.name || m.name)}${m.role === 'leader' ? ' <span class="badge">Líder</span>' : ''}</div>
+        <div class="chips">${chips(m.functions)}</div></div>
+        ${leader ? '<span class="muted">✏️</span>' : ''}
+      </li>`;
+    });
+    const pending = free.map(r => `<li class="member pending">
+        <div class="info"><div class="t">${esc(r.name)} <span class="muted small">· ainda não entrou</span></div>
+        <div class="chips">${chips(r.functions)}</div></div></li>`);
+    $('#team').innerHTML = rows.join('') + pending.join('');
+    $('#teamCount').textContent = `${members.length} no app${free.length ? ` · ${free.length} a entrar` : ''}`;
+    if (leader) {
+      $('#team').onclick = e => {
+        const li = e.target.closest('[data-uid]');
+        if (!li) return;
+        const m = members.find(x => x.user_id === li.dataset.uid);
+        editMember(m, byUser[m.user_id]?.name || m.name);
+      };
+    }
+  } catch (err) {
+    $('#team').innerHTML = `<li class="muted small">${esc(cloudError(err))}</li>`;
+  }
+}
+
+function editMember(m, name) {
+  const el = document.createElement('div');
+  el.className = 'picker';
+  el.innerHTML = `<div class="sheet">
+    <div class="row"><strong class="grow">${esc(name)}</strong><button class="icon-btn" data-close aria-label="Fechar">✕</button></div>
+    <div class="muted small">Funções</div>
+    <div class="chips">${FUNCTIONS.map(f => `<label class="chip check"><input type="checkbox" value="${esc(f)}" ${m.functions.includes(f) ? 'checked' : ''}> ${esc(f)}</label>`).join('')}</div>
+    <label class="chip check" style="align-self:flex-start"><input type="checkbox" id="isLeader" ${m.role === 'leader' ? 'checked' : ''}> Líder (monta cultos e edita músicas)</label>
+    <p class="form-msg" id="memMsg"></p>
+    <button class="btn primary" id="memSave">Salvar</button>
+  </div>`;
+  document.body.appendChild(el);
+  el.onclick = e => { if (e.target === el || e.target.closest('[data-close]')) el.remove(); };
+  $('#memSave', el).onclick = e => busy(e.target, $('#memMsg', el), async () => {
+    const functions = $$('.chips input:checked', el).map(i => i.value);
+    const role = $('#isLeader', el).checked ? 'leader' : 'member';
+    if (m.user_id === cloud.user.id && role !== 'leader' && !confirm('Tirar o seu próprio acesso de líder?')) return;
+    await cloudUpdateMember(m.user_id, { functions, role });
+    if (m.user_id === cloud.user.id) await cloudRefresh();
+    el.remove();
+    toast('Equipe atualizada');
+    drawMinistry();
+  });
+}
+
 // ============================================================ ajustes / backup
 function viewSettings() {
   setShell({ title: 'Ajustes', tab: 'settings' });
@@ -950,7 +1208,14 @@ function viewSettings() {
 
 // ============================================================ início
 applyTheme();
+const cloudOk = cloudInit();
 route();
+if (cloudOk) {
+  cloudRefresh().then(() => {
+    const h = location.hash || '#/';
+    if (h === '#/' || h.startsWith('#/conta')) route();
+  }).catch(() => { /* sem internet: segue com os dados do aparelho */ });
+}
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   navigator.serviceWorker.register('sw.js').catch(() => {});
 }

@@ -249,7 +249,68 @@ create policy event_team_write  on public.event_team for all
 create policy posts_select on public.posts for select using (sees_post(ministry_id, audience));
 create policy posts_write  on public.posts for all using (is_leader(ministry_id)) with check (is_leader(ministry_id));
 
--- permissões das funções para usuários logados
-grant execute on function public.create_ministry(text) to authenticated;
-grant execute on function public.join_ministry(text)   to authenticated;
+-- permissões das funções: só usuários logados (nunca anônimos)
+alter function public.touch_updated_at() set search_path = public;
+
+revoke execute on function public.is_member(uuid)            from public, anon;
+revoke execute on function public.is_leader(uuid)            from public, anon;
+revoke execute on function public.event_ministry(uuid)       from public, anon;
+revoke execute on function public.sees_post(uuid, text)      from public, anon;
+revoke execute on function public.create_ministry(text)      from public, anon;
+revoke execute on function public.join_ministry(text)        from public, anon;
+revoke execute on function public.respond_event(uuid, text)  from public, anon;
+revoke execute on function public.handle_new_user()          from public, anon, authenticated;
+
+grant execute on function public.is_member(uuid)           to authenticated;
+grant execute on function public.is_leader(uuid)           to authenticated;
+grant execute on function public.event_ministry(uuid)      to authenticated;
+grant execute on function public.sees_post(uuid, text)     to authenticated;
+grant execute on function public.create_ministry(text)     to authenticated;
+grant execute on function public.join_ministry(text)       to authenticated;
 grant execute on function public.respond_event(uuid, text) to authenticated;
+
+-- ---------------------------------------------------------------- lista pré-cadastrada da equipe
+create table if not exists public.roster (
+  id          uuid primary key default gen_random_uuid(),
+  ministry_id uuid not null references public.ministries on delete cascade,
+  name        text not null,
+  functions   text[] not null default '{}',
+  leader      boolean not null default false,
+  user_id     uuid references auth.users on delete set null,
+  unique (ministry_id, name)
+);
+alter table public.roster enable row level security;
+drop policy if exists roster_select on public.roster;
+drop policy if exists roster_write on public.roster;
+create policy roster_select on public.roster for select using (is_member(ministry_id));
+create policy roster_write  on public.roster for all using (is_leader(ministry_id)) with check (is_leader(ministry_id));
+
+-- integrante escolhe o próprio nome na lista: recebe as funções (nunca o papel de líder)
+create or replace function public.claim_roster(p_id uuid) returns void
+language plpgsql security definer set search_path = public as $$
+declare r roster;
+begin
+  if auth.uid() is null then raise exception 'not authenticated'; end if;
+  select * into r from roster where id = p_id;
+  if r.id is null or not is_member(r.ministry_id) then raise exception 'not found'; end if;
+  if r.user_id is not null and r.user_id <> auth.uid() then raise exception 'already claimed'; end if;
+  update roster set user_id = null where ministry_id = r.ministry_id and user_id = auth.uid();
+  update roster set user_id = auth.uid() where id = r.id;
+  update members set functions = r.functions where ministry_id = r.ministry_id and user_id = auth.uid();
+  update profiles set name = r.name where id = auth.uid() and coalesce(name, '') = '';
+end $$;
+revoke execute on function public.claim_roster(uuid) from public, anon;
+grant execute on function public.claim_roster(uuid) to authenticated;
+
+-- mural: vocais = ministrantes e backs; banda = instrumentistas
+create or replace function public.sees_post(m uuid, aud text) returns boolean
+language sql stable security definer set search_path = public as $$
+  select case
+    when aud = 'todos' then is_member(m)
+    when is_leader(m) then true
+    when aud = 'vocais' then exists (select 1 from members where ministry_id = m and user_id = auth.uid() and active
+                                      and functions && array['Ministrante', 'Backing vocal'])
+    when aud = 'banda' then exists (select 1 from members where ministry_id = m and user_id = auth.uid() and active
+                                      and functions && array['Violão', 'Teclado', 'Baixo', 'Bateria', 'Guitarra'])
+    else false end;
+$$;

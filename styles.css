@@ -195,6 +195,34 @@ body.song-mode .toast { bottom: calc(150px + env(safe-area-inset-bottom)); }
 .picker .list { overflow: auto; }
 @media (min-width: 700px) { .picker { align-items: center; } .picker .sheet { border-radius: 16px; } }
 
+/* ---------- conta / ministério ---------- */
+.narrow { max-width: 560px; margin: 0 auto; width: 100%; }
+.center { text-align: center; }
+.seg { display: flex; background: var(--surface-2); border-radius: 10px; padding: 3px; }
+.seg button { flex: 1; border: none; background: transparent; padding: 9px; border-radius: 8px; cursor: pointer; color: var(--muted); font-weight: 600; }
+.seg button.on { background: var(--accent); color: var(--accent-text); }
+.form-msg { margin: 0; font-size: .9rem; color: var(--muted); min-height: 1.2em; }
+.form-msg.err { color: var(--danger); }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 10px; border-radius: 999px; background: var(--surface-2); border: 1px solid var(--border); font-size: .8rem; }
+.chip.pick { cursor: pointer; font-size: .95rem; padding: 8px 14px; }
+.chip.pick:active { background: var(--accent); color: var(--accent-text); }
+.chip.check { cursor: pointer; font-size: .9rem; padding: 8px 12px; }
+.chip.check:has(input:checked) { border-color: var(--accent); color: var(--accent); }
+.banner { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-radius: var(--radius); background: color-mix(in srgb, var(--accent) 14%, var(--surface)); border: 1px solid var(--accent); text-decoration: none; font-size: .92rem; }
+.banner span { margin-left: auto; font-size: 1.2rem; }
+.sync-line { display: flex; align-items: center; justify-content: space-between; color: var(--muted); font-size: .9rem; }
+.link-btn { background: none; border: none; color: var(--accent); cursor: pointer; padding: 6px 0; font-weight: 600; }
+.link-btn.danger { color: var(--danger); }
+.code-box { font-family: var(--mono); font-size: 1.6rem; font-weight: 700; letter-spacing: .15em; color: var(--chord); }
+.code-input { text-transform: uppercase; letter-spacing: .15em; font-family: var(--mono); }
+.member { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--border); cursor: pointer; }
+.member:last-child { border-bottom: none; }
+.member .info { flex: 1; min-width: 0; }
+.member .t { font-weight: 600; margin-bottom: 4px; }
+.member.pending { opacity: .6; cursor: default; }
+.card.highlight { border-color: var(--accent); }
+
 /* ---------- metrônomo ---------- */
 .metro { display: flex; flex-direction: column; gap: 6px; padding-bottom: 6px; border-bottom: 1px solid var(--border); }
 .metro .bpm { font-size: .85rem; color: var(--muted); padding: 0 6px; white-space: nowrap; }
