@@ -358,3 +358,17 @@ revoke execute on function public.respond_event(uuid, text) from public, anon;
 revoke execute on function public.claim_roster(uuid) from public, anon;
 grant execute on function public.respond_event(uuid, text) to authenticated;
 grant execute on function public.claim_roster(uuid) to authenticated;
+-- =============================================================== dados reservados (nascimento)
+create table public.member_private (
+  user_id uuid primary key references auth.users(id) on delete cascade,
+  birth_date date not null,
+  updated_at timestamptz not null default now()
+);
+alter table public.member_private enable row level security;
+revoke all on public.member_private from anon, authenticated;
+grant select on public.member_private to authenticated;
+grant all on public.member_private to service_role;
+-- só a própria pessoa e os líderes do ministério dela; quem grava é a função team-access
+create policy member_private_select on public.member_private for select to authenticated
+  using (user_id = auth.uid() or exists (
+    select 1 from public.members m where m.user_id = member_private.user_id and public.is_leader(m.ministry_id)));

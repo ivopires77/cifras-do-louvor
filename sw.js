@@ -1,5 +1,5 @@
 // Service worker: deixa o app funcionando offline (ex.: igreja sem internet).
-const CACHE = 'cifras-v8';
+const CACHE = 'cifras-v9';
 const ASSETS = ['./', './index.html', './styles.css', './app.js', './cloud.js', './config.js', './verses.js', './icon.svg', './manifest.webmanifest'];
 const CDN = 'https://cdn.jsdelivr.net/';
 

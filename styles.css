@@ -246,7 +246,9 @@ body.song-mode .toast { bottom: calc(150px + env(safe-area-inset-bottom)); }
 .member:last-child { border-bottom: none; }
 .member .info { flex: 1; min-width: 0; }
 .member .t { font-weight: 600; margin-bottom: 4px; }
-.member.pending { opacity: .6; cursor: default; }
+.member.pending { cursor: default; }
+.member.pending .info { opacity: .6; }
+.member .btn { white-space: nowrap; }
 .card.highlight { border-color: var(--accent); }
 
 /* ---------- metrônomo ---------- */

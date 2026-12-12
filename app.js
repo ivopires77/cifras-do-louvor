@@ -348,6 +348,7 @@ function route() {
   const q = new URLSearchParams(qs || '');
   const [p0, p1] = path.split('/').filter(Boolean);
   window.scrollTo(0, 0);
+  if (cloud.user && cloud.firstAccess && cloud.sb) return viewFirstAccess();
   switch (p0) {
     case undefined: return viewHome();
     case 'songs': return viewSongs();
@@ -1170,7 +1171,8 @@ function drawAuth(mode) {
         <div class="seg"><button data-m="login" class="${signup ? '' : 'on'}">Entrar</button><button data-m="signup" class="${signup ? 'on' : ''}">Criar conta</button></div>
         <form id="authForm" class="stack">
           ${signup ? '<label class="field">Seu nome<input name="nm" required autocomplete="name" placeholder="Como a equipe te chama"></label>' : ''}
-          <label class="field">E-mail<input name="email" type="email" required autocomplete="email" inputmode="email"></label>
+          ${signup ? '<label class="field">E-mail<input name="email" type="email" required autocomplete="email" inputmode="email"></label>'
+            : '<label class="field">E-mail ou nome<input name="email" required autocomplete="username" autocapitalize="none" placeholder="Primeiro acesso: use seu nome"></label>'}
           <label class="field">Senha<input name="password" type="password" required minlength="6" autocomplete="${signup ? 'new-password' : 'current-password'}" placeholder="${signup ? 'Pelo menos 6 caracteres' : ''}"></label>
           <p class="form-msg" id="authMsg"></p>
           <button class="btn primary" type="submit">${signup ? 'Criar conta' : 'Entrar'}</button>
@@ -1194,9 +1196,43 @@ function drawAuth(mode) {
         await cloudSignIn(d.email.trim(), d.password);
       }
       toast(`Olá, ${cloud.user.name || 'bem-vindo'}!`);
-      viewAccount();
+      route();
     });
   };
+}
+
+// primeiro acesso de quem entrou com a senha provisória
+function viewFirstAccess() {
+  setShell({ title: 'Primeiro acesso', tab: 'account' });
+  view.innerHTML = `
+    <div class="stack narrow">
+      <p class="greet">Olá, <b>${esc(cloud.user.name)}</b>! Falta só completar seu cadastro.</p>
+      <div class="card">
+        <form id="firstForm" class="stack">
+          <label class="field">Seu e-mail<input name="email" type="email" required autocomplete="email" inputmode="email"></label>
+          <label class="field">Data de nascimento<input name="birth" type="date" required min="1900-01-01" max="${localDate()}" autocomplete="bday"></label>
+          <label class="field">Nova senha<input name="password" type="password" required minlength="6" autocomplete="new-password" placeholder="Pelo menos 6 caracteres"></label>
+          <label class="field">Repita a nova senha<input name="again" type="password" required minlength="6" autocomplete="new-password"></label>
+          <p class="form-msg" id="firstMsg"></p>
+          <button class="btn primary" type="submit">Salvar e entrar</button>
+        </form>
+      </div>
+      <p class="muted small center">Confira bem o e-mail: é com ele que você vai entrar da próxima vez. Sua data de nascimento só aparece para você e para os líderes.</p>
+      <button class="link-btn" id="logout">Sair da conta</button>
+    </div>`;
+  const form = $('#firstForm');
+  form.onsubmit = e => {
+    e.preventDefault();
+    const d = Object.fromEntries(new FormData(form));
+    const msg = $('#firstMsg');
+    if (d.password !== d.again) { msg.textContent = 'As duas senhas não são iguais.'; msg.classList.add('err'); return; }
+    busy(form.querySelector('[type=submit]'), msg, async () => {
+      await cloudCompleteAccess(d.email.trim(), d.birth, d.password);
+      toast('Cadastro completo! 🙌');
+      if (location.hash && location.hash !== '#/') location.hash = '#/'; else route();
+    });
+  };
+  $('#logout').onclick = async () => { await cloudSignOut(); location.hash = '#/conta'; route(); };
 }
 
 function drawNoMinistry() {
@@ -1322,13 +1358,16 @@ async function drawMinistry() {
         ${leader ? '<span class="muted">✏️</span>' : ''}
       </li>`;
     });
-    const pending = free.map(r => `<li class="member pending">
+    const pending = free.map(r => `<li class="member pending" data-rid="${r.id}">
         <div class="info"><div class="t">${esc(r.name)} <span class="muted small">· ainda não entrou</span></div>
-        <div class="chips">${chips(r.functions)}</div></div></li>`);
+        <div class="chips">${chips(r.functions)}</div></div>
+        ${leader ? `<button class="btn sm" data-access="${r.id}">🔑 Criar acesso</button>` : ''}</li>`);
     $('#team').innerHTML = rows.join('') + pending.join('');
     $('#teamCount').textContent = `${members.length} no app${free.length ? ` · ${free.length} a entrar` : ''}`;
     if (leader) {
       $('#team').onclick = e => {
+        const acc = e.target.closest('[data-access]');
+        if (acc) { createAccess(free.find(r => r.id === acc.dataset.access)); return; }
         const li = e.target.closest('[data-uid]');
         if (!li) return;
         const m = members.find(x => x.user_id === li.dataset.uid);
@@ -1338,6 +1377,47 @@ async function drawMinistry() {
   } catch (err) {
     $('#team').innerHTML = `<li class="muted small">${esc(cloudError(err))}</li>`;
   }
+}
+
+// o líder define a senha provisória; a pessoa troca no primeiro acesso
+function createAccess(r) {
+  const el = document.createElement('div');
+  el.className = 'picker';
+  el.innerHTML = `<div class="sheet">
+    <div class="row"><strong class="grow">Criar acesso: ${esc(r.name)}</strong><button class="icon-btn" data-close aria-label="Fechar">✕</button></div>
+    <form class="stack" id="accForm">
+      <p class="muted small" style="margin:0">${esc(r.name)} entra com o nome <b>${esc(loginSlug(r.name))}</b> e esta senha provisória. No primeiro acesso, o app pede e-mail, data de nascimento e uma senha nova.</p>
+      <label class="field">Senha provisória<input name="password" required minlength="6" autocomplete="off" autocapitalize="none" placeholder="Pelo menos 6 caracteres"></label>
+      <button class="link-btn" type="button" id="suggest">🎲 Sugerir senha</button>
+      <p class="form-msg" id="accMsg"></p>
+      <button class="btn primary" type="submit">Criar acesso</button>
+    </form>
+  </div>`;
+  document.body.appendChild(el);
+  let created = false;
+  el.onclick = e => { if (e.target === el || e.target.closest('[data-close]')) { el.remove(); if (created) drawMinistry(); } };
+  const form = $('#accForm', el);
+  $('#suggest', el).onclick = () => {
+    form.elements.password.value = [...crypto.getRandomValues(new Uint32Array(8))].map(n => 'abcdefghjkmnpqrstuvwxyz23456789'[n % 31]).join('');
+  };
+  form.onsubmit = e => {
+    e.preventDefault();
+    const password = form.elements.password.value;
+    busy(form.querySelector('[type=submit]'), $('#accMsg', el), async () => {
+      const { login } = await cloudCreateAccess(r.id, password);
+      created = true;
+      const text = `Oi, ${r.name}! Seu acesso ao app Cifras do Louvor:\n${location.origin + location.pathname}#/conta\n\nNome: ${login}\nSenha provisória: ${password}\n\nNo primeiro acesso, o app pede seu e-mail, sua data de nascimento e uma senha nova.`;
+      form.innerHTML = `<p style="margin:0">✓ Acesso criado para <b>${esc(r.name)}</b>.</p>
+        <p class="muted small" style="margin:0">Envie agora: a senha provisória não aparece de novo.</p>
+        <button class="btn primary" type="button" id="sendAcc">📤 Enviar para ${esc(r.name)}</button>`;
+      $('#sendAcc', el).onclick = async () => {
+        try {
+          if (navigator.share) await navigator.share({ text });
+          else { await navigator.clipboard.writeText(text); toast('Mensagem copiada. Cole no WhatsApp'); }
+        } catch (err) { /* cancelado */ }
+      };
+    });
+  };
 }
 
 function editMember(m, name) {
@@ -1436,7 +1516,7 @@ route();
 if (cloudOk) {
   cloudRefresh().then(() => {
     const h = location.hash || '#/';
-    if (h === '#/' || h === '#/songs' || h.startsWith('#/conta')) route();
+    if (cloud.firstAccess || h === '#/' || h === '#/songs' || h.startsWith('#/conta')) route();
   }).catch(() => { /* sem internet: segue com os dados do aparelho */ });
 }
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {

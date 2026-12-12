@@ -4,20 +4,21 @@
 
 const CLOUD_KEY = 'cifras.cloud';
 const cloud = Object.assign(
-  { sb: null, user: null, ministry: null, role: null, functions: [], syncing: false, lastSync: 0 },
+  { sb: null, user: null, firstAccess: false, ministry: null, role: null, functions: [], syncing: false, lastSync: 0 },
   (() => { try { return JSON.parse(localStorage.getItem(CLOUD_KEY)) || {}; } catch (e) { return {}; } })(),
   { sb: null, syncing: false }
 );
 const cloudSave = () => localStorage.setItem(CLOUD_KEY, JSON.stringify({
-  user: cloud.user, ministry: cloud.ministry, role: cloud.role, functions: cloud.functions, lastSync: cloud.lastSync,
+  user: cloud.user, firstAccess: cloud.firstAccess, ministry: cloud.ministry, role: cloud.role, functions: cloud.functions, lastSync: cloud.lastSync,
 }));
 const inMinistry = () => !!(cloud.user && cloud.ministry);
 const isLeader = () => inMinistry() && cloud.role === 'leader';
 const canEditSong = s => !s.remote || isLeader();
 
 function cloudError(err) {
+  if (err?.friendly) return err.message;
   const m = String(err?.message || err || '');
-  if (/Invalid login credentials/i.test(m)) return 'E-mail ou senha incorretos.';
+  if (/Invalid login credentials/i.test(m)) return 'Nome/e-mail ou senha incorretos. Se já fez o primeiro acesso, entre com seu e-mail.';
   if (/already registered|already exists/i.test(m)) return 'Este e-mail já tem conta. Use "Entrar".';
   if (/at least 6/i.test(m)) return 'A senha precisa ter pelo menos 6 caracteres.';
   if (/Email not confirmed/i.test(m)) return 'Confirme seu e-mail pelo link que enviamos antes de entrar.';
@@ -25,7 +26,7 @@ function cloudError(err) {
   if (/already claimed/i.test(m)) return 'Esse nome já foi escolhido por outra pessoa. Fale com o líder.';
   if (/valid email|invalid format/i.test(m)) return 'E-mail inválido.';
   if (/rate limit/i.test(m)) return 'Muitas tentativas. Espere alguns minutos e tente de novo.';
-  if (/Failed to fetch|NetworkError|network/i.test(m)) return 'Sem conexão com a internet.';
+  if (/Failed to send a request|Failed to fetch|NetworkError|network/i.test(m)) return 'Sem conexão com a internet.';
   return 'Algo deu errado: ' + m;
 }
 
@@ -44,6 +45,7 @@ async function cloudRefresh() {
   if (!session) { if (cloud.user) cloudForget(); return; }
   const u = session.user;
   cloud.user = { id: u.id, email: u.email, name: u.user_metadata?.name || '' };
+  cloud.firstAccess = u.app_metadata?.first_access === true;
   const { data, error } = await cloud.sb.from('members')
     .select('role, functions, ministries(id, name, join_code)')
     .eq('user_id', u.id).eq('active', true).limit(1);
@@ -57,7 +59,7 @@ async function cloudRefresh() {
 }
 
 function cloudForget() {
-  cloud.user = null; cloud.ministry = null; cloud.role = null; cloud.functions = []; cloud.lastSync = 0;
+  cloud.user = null; cloud.firstAccess = false; cloud.ministry = null; cloud.role = null; cloud.functions = []; cloud.lastSync = 0;
   cloudSave();
   localStorage.removeItem('cifras.next');
   // músicas do ministério saem do aparelho; as que eram só locais continuam
@@ -74,9 +76,29 @@ async function cloudSignUp(name, email, password) {
   await cloudRefresh();
   return 'ok';
 }
-async function cloudSignIn(email, password) {
+// quem recebeu o acesso do líder entra com o nome ("Davi Clemes" -> davi.clemes@acesso.invalid)
+const loginSlug = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '.').replace(/^\.|\.$/g, '');
+async function cloudSignIn(who, password) {
+  const email = who.includes('@') ? who : loginSlug(who) + '@acesso.invalid';
   const { error } = await cloud.sb.auth.signInWithPassword({ email, password });
   if (error) throw error;
+  await cloudRefresh();
+}
+async function teamAccess(body) {
+  const { data, error } = await cloud.sb.functions.invoke('team-access', { body });
+  if (!error) return data;
+  let msg = '';
+  try { msg = (await error.context.json()).error; } catch (e) { /* sem corpo */ }
+  throw msg ? Object.assign(new Error(msg), { friendly: true }) : error;
+}
+const cloudCreateAccess = (rosterId, password) => teamAccess({ action: 'create', roster_id: rosterId, password });
+async function cloudCompleteAccess(email, birthDate, password) {
+  await teamAccess({ action: 'complete', email, birth_date: birthDate, password });
+  const { error } = await cloud.sb.auth.refreshSession();
+  if (error) { // sessão caiu: entra com os dados novos
+    const r = await cloud.sb.auth.signInWithPassword({ email, password });
+    if (r.error) throw r.error;
+  }
   await cloudRefresh();
 }
 async function cloudSignOut() {
