@@ -372,3 +372,8 @@ grant all on public.member_private to service_role;
 create policy member_private_select on public.member_private for select to authenticated
   using (user_id = auth.uid() or exists (
     select 1 from public.members m where m.user_id = member_private.user_id and public.is_leader(m.ministry_id)));
+
+-- quem criou a própria conta informa a data uma vez (só a própria, sem alterar depois)
+grant insert (user_id, birth_date) on public.member_private to authenticated;
+create policy member_private_insert on public.member_private for insert to authenticated
+  with check (user_id = auth.uid() and birth_date between date '1900-01-01' and current_date);

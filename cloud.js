@@ -6,7 +6,7 @@ const CLOUD_KEY = 'cifras.cloud';
 const cloud = Object.assign(
   { sb: null, user: null, firstAccess: false, ministry: null, role: null, functions: [], syncing: false, lastSync: 0 },
   (() => { try { return JSON.parse(localStorage.getItem(CLOUD_KEY)) || {}; } catch (e) { return {}; } })(),
-  { sb: null, syncing: false }
+  { sb: null, syncing: false, needBirth: false } // needBirth só vale depois de falar com o servidor: sem internet não bloqueia
 );
 const cloudSave = () => localStorage.setItem(CLOUD_KEY, JSON.stringify({
   user: cloud.user, firstAccess: cloud.firstAccess, ministry: cloud.ministry, role: cloud.role, functions: cloud.functions, lastSync: cloud.lastSync,
@@ -54,12 +54,14 @@ async function cloudRefresh() {
   cloud.ministry = mem ? mem.ministries : null;
   cloud.role = mem ? mem.role : null;
   cloud.functions = mem ? mem.functions : [];
+  const priv = await cloud.sb.from('member_private').select('user_id').eq('user_id', u.id).maybeSingle();
+  cloud.needBirth = !cloud.firstAccess && !priv.error && !priv.data;
   cloudSave();
   if (cloud.ministry) await syncSongs();
 }
 
 function cloudForget() {
-  cloud.user = null; cloud.firstAccess = false; cloud.ministry = null; cloud.role = null; cloud.functions = []; cloud.lastSync = 0;
+  cloud.user = null; cloud.firstAccess = false; cloud.needBirth = false; cloud.ministry = null; cloud.role = null; cloud.functions = []; cloud.lastSync = 0;
   cloudSave();
   localStorage.removeItem('cifras.next');
   // músicas do ministério saem do aparelho; as que eram só locais continuam
@@ -100,6 +102,11 @@ async function cloudCompleteAccess(email, birthDate, password) {
     if (r.error) throw r.error;
   }
   await cloudRefresh();
+}
+async function cloudSaveBirth(birthDate) {
+  const { error } = await cloud.sb.from('member_private').insert({ user_id: cloud.user.id, birth_date: birthDate });
+  if (error && error.code !== '23505') throw error; // 23505: já tinha sido informada em outro aparelho
+  cloud.needBirth = false;
 }
 async function cloudSignOut() {
   await cloud.sb.auth.signOut().catch(() => {});

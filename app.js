@@ -349,6 +349,7 @@ function route() {
   const [p0, p1] = path.split('/').filter(Boolean);
   window.scrollTo(0, 0);
   if (cloud.user && cloud.firstAccess && cloud.sb) return viewFirstAccess();
+  if (cloud.user && cloud.needBirth) return viewBirth();
   switch (p0) {
     case undefined: return viewHome();
     case 'songs': return viewSongs();
@@ -1235,6 +1236,35 @@ function viewFirstAccess() {
   $('#logout').onclick = async () => { await cloudSignOut(); location.hash = '#/conta'; route(); };
 }
 
+// quem criou a própria conta informa a data de nascimento uma vez
+function viewBirth() {
+  setShell({ title: 'Complete seu cadastro', tab: 'account' });
+  view.innerHTML = `
+    <div class="stack narrow">
+      <p class="greet">Olá, <b>${esc(cloud.user.name || cloud.user.email)}</b>! Falta só uma informação.</p>
+      <div class="card">
+        <form id="birthForm" class="stack">
+          <label class="field">Data de nascimento<input name="birth" type="date" required min="1900-01-01" max="${localDate()}" autocomplete="bday"></label>
+          <p class="form-msg" id="birthMsg"></p>
+          <button class="btn primary" type="submit">Salvar e continuar</button>
+        </form>
+      </div>
+      <p class="muted small center">O app pede só uma vez. Sua data de nascimento só aparece para você e para os líderes.</p>
+      <button class="link-btn" id="logout">Sair da conta</button>
+    </div>`;
+  const form = $('#birthForm');
+  form.onsubmit = e => {
+    e.preventDefault();
+    const birth = form.elements.birth.value;
+    busy(form.querySelector('[type=submit]'), $('#birthMsg'), async () => {
+      await cloudSaveBirth(birth);
+      toast('Cadastro completo! 🙌');
+      route();
+    });
+  };
+  $('#logout').onclick = async () => { await cloudSignOut(); location.hash = '#/conta'; route(); };
+}
+
 function drawNoMinistry() {
   view.innerHTML = `
     <div class="stack narrow">
@@ -1516,7 +1546,7 @@ route();
 if (cloudOk) {
   cloudRefresh().then(() => {
     const h = location.hash || '#/';
-    if (cloud.firstAccess || h === '#/' || h === '#/songs' || h.startsWith('#/conta')) route();
+    if (cloud.firstAccess || cloud.needBirth || h === '#/' || h === '#/songs' || h.startsWith('#/conta')) route();
   }).catch(() => { /* sem internet: segue com os dados do aparelho */ });
 }
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
