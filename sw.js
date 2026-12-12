@@ -1,5 +1,5 @@
 // Service worker: deixa o app funcionando offline (ex.: igreja sem internet).
-const CACHE = 'cifras-v14';
+const CACHE = 'cifras-v15';
 const ASSETS = ['./', './index.html', './styles.css', './app.js', './cloud.js', './config.js', './verses.js', './icon.svg', './manifest.webmanifest'];
 const CDN = 'https://cdn.jsdelivr.net/';
 
@@ -34,4 +34,23 @@ self.addEventListener('fetch', e => {
     }).catch(() => cached);
     return cached || network;
   }));
+});
+
+// avisos no celular (ex.: "você ministra domingo")
+self.addEventListener('push', e => {
+  let d = {};
+  try { d = e.data ? e.data.json() : {}; } catch (err) { d = { body: e.data && e.data.text() }; }
+  e.waitUntil(self.registration.showNotification(d.title || 'Cifras do Louvor', {
+    body: d.body || '', icon: 'icon.svg', badge: 'icon.svg', data: { url: d.url || './#/' }, tag: d.tag,
+  }));
+});
+self.addEventListener('notificationclick', e => {
+  e.notification.close();
+  const url = new URL(e.notification.data?.url || './#/', self.registration.scope).href;
+  e.waitUntil((async () => {
+    const wins = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const w = wins[0];
+    if (w) { await w.focus(); return w.navigate(url).catch(() => {}); }
+    return self.clients.openWindow(url);
+  })());
 });

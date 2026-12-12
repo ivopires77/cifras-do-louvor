@@ -403,3 +403,38 @@ async function cloudDeleteSet(id) {
   const { error } = await cloud.sb.from('events').delete().eq('id', id);
   if (error) throw error;
 }
+
+// ---------------------------------------------------------------- avisos no celular
+const b64ToBytes = b => { const s = atob((b + '='.repeat((4 - b.length % 4) % 4)).replace(/-/g, '+').replace(/_/g, '/')); return Uint8Array.from(s, c => c.charCodeAt(0)); };
+const isIOS = () => /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const isInstalled = () => matchMedia('(display-mode: standalone)').matches || navigator.standalone === true;
+// 'on' | 'off' | 'denied' | 'install' (iPhone: só funciona com o app na tela de início) | 'unsupported'
+async function pushState() {
+  if (!('serviceWorker' in navigator) || !window.CIFRAS_CONFIG?.vapid) return 'unsupported';
+  if (!('PushManager' in window) || !('Notification' in window)) return isIOS() && !isInstalled() ? 'install' : 'unsupported';
+  if (Notification.permission === 'denied') return 'denied';
+  const reg = await navigator.serviceWorker.getRegistration();
+  const sub = reg && await reg.pushManager.getSubscription();
+  return sub && Notification.permission === 'granted' ? 'on' : 'off';
+}
+async function cloudPushEnable() {
+  const perm = await Notification.requestPermission();
+  if (perm !== 'granted') throw Object.assign(new Error('Você não permitiu os avisos. Dá para liberar nas configurações do celular.'), { friendly: true });
+  const reg = await navigator.serviceWorker.ready;
+  let sub = await reg.pushManager.getSubscription();
+  if (!sub) sub = await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: b64ToBytes(CIFRAS_CONFIG.vapid) });
+  const j = sub.toJSON();
+  const { error } = await cloud.sb.from('push_subscriptions')
+    .upsert({ endpoint: j.endpoint, user_id: cloud.user.id, p256dh: j.keys.p256dh, auth: j.keys.auth });
+  if (error) throw error;
+}
+async function cloudPushTest() {
+  const { data, error } = await cloud.sb.functions.invoke('reminders', { body: { action: 'test' } });
+  if (error) throw error;
+  return data;
+}
+// quem ministra (ou o líder) marca ensaio e chegada
+async function cloudSetEventTimes(id, rehearsal, arrival) {
+  const { error } = await cloud.sb.rpc('set_event_times', { p_event: id, p_rehearsal: rehearsal, p_arrival: arrival });
+  if (error) throw error;
+}

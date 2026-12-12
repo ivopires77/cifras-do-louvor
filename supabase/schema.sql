@@ -403,3 +403,60 @@ revoke execute on function public.is_event_minister(uuid) from public, anon;
 revoke execute on function public.set_event_notes(uuid, text) from public, anon;
 grant execute on function public.is_event_minister(uuid) to authenticated;
 grant execute on function public.set_event_notes(uuid, text) to authenticated;
+-- =============================================================== avisos no celular (web push)
+-- a chave privada das notificações e a senha do agendamento ficam no Vault (não estão neste arquivo)
+create table public.push_subscriptions (
+  endpoint text primary key,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  p256dh text not null,
+  auth text not null,
+  created_at timestamptz not null default now()
+);
+alter table public.push_subscriptions enable row level security;
+revoke all on public.push_subscriptions from anon, authenticated;
+grant select, insert, update, delete on public.push_subscriptions to authenticated;
+grant all on public.push_subscriptions to service_role;
+create policy push_own on public.push_subscriptions for all to authenticated
+  using (user_id = auth.uid()) with check (user_id = auth.uid());
+
+-- o que já foi avisado (para não repetir)
+create table public.reminders_sent (
+  event_id uuid not null references public.events(id) on delete cascade,
+  user_id uuid not null references auth.users(id) on delete cascade,
+  kind text not null,
+  sent_at timestamptz not null default now(),
+  primary key (event_id, user_id, kind)
+);
+alter table public.reminders_sent enable row level security;
+revoke all on public.reminders_sent from anon, authenticated;
+grant all on public.reminders_sent to service_role;
+
+-- só a função de avisos (service_role) lê as chaves
+create or replace function public.push_config()
+returns json language sql stable security definer set search_path = public as $$
+  select json_object_agg(name, decrypted_secret) from vault.decrypted_secrets
+   where name in ('vapid_private', 'vapid_public', 'cron_secret');
+$$;
+revoke execute on function public.push_config() from public, anon, authenticated;
+grant execute on function public.push_config() to service_role;
+
+-- quem ministra marca o ensaio e a chegada do próprio culto (o líder também)
+create or replace function public.set_event_times(p_event uuid, p_rehearsal timestamptz, p_arrival timestamptz)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not (is_event_minister(p_event) or is_leader(event_ministry(p_event))) then raise exception 'not allowed'; end if;
+  update events set rehearsal_at = p_rehearsal, arrival_at = p_arrival where id = p_event;
+end $$;
+revoke execute on function public.set_event_times(uuid, timestamptz, timestamptz) from public, anon;
+grant execute on function public.set_event_times(uuid, timestamptz, timestamptz) to authenticated;
+
+-- todo dia às 9h (Brasília) a função "reminders" avisa quem ministra daqui a 7 dias ou menos
+create extension if not exists pg_cron;
+create extension if not exists pg_net schema extensions;
+select cron.schedule('avisos-ministrante', '0 12 * * *', $$
+  select net.http_post(
+    url := 'https://wgdgshomihroojvphycv.supabase.co/functions/v1/reminders',
+    headers := jsonb_build_object('Content-Type', 'application/json',
+      'x-cron-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'cron_secret')),
+    body := '{}'::jsonb);
+$$);

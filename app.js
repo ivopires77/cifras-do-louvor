@@ -543,6 +543,7 @@ function drawMinister() {
         ${st.arrivalAt ? `<span>🕐 Chegada <b>${fmtTime(st.arrivalAt)}</b></span>` : ''}
         ${st.rehearsalAt ? `<span>🎤 Ensaio <b>${esc(fmtShort(st.rehearsalAt))} ${fmtTime(st.rehearsalAt)}</b></span>` : ''}
       </div>
+      <div class="prep" id="prep"></div>
       <div class="muted small" style="margin:14px 0 6px">🎵 Repertório${items.length ? ` · ${items.length} música(s)` : ''}</div>
       ${items.length ? `<ol class="m-list">${items.map((it, i) => {
         const s = getSong(it.songId);
@@ -572,8 +573,19 @@ function drawMinister() {
     if (li) location.hash = `#/song/${st.items[li.dataset.open].songId}?set=${st.id}&i=${li.dataset.open}`;
   });
   $('#minPlay')?.addEventListener('click', () => { location.hash = `#/song/${items[0].songId}?set=${st.id}&i=${st.items.indexOf(items[0])}`; });
-  $('#minShare')?.addEventListener('click', () => shareSet(st));
+  $('#minShare')?.addEventListener('click', () => shareAndMark(st));
+  drawPrep(st, items, null);
+  $('#prep').onclick = e => {
+    const b = e.target.closest('[data-do]');
+    if (!b) return;
+    const act = b.dataset.do;
+    if (act === 'songs') location.hash = `#/set/${st.id}`;
+    if (act === 'times') openTimes(st);
+    if (act === 'share') shareAndMark(st);
+  };
+  drawPushCard(box);
   cloudEventTeam(st.id).then(team => {
+    drawPrep(st, items, team);
     const el = $('#minTeam');
     if (!el) return;
     const ok = team.filter(p => p.status === 'confirmed').length;
@@ -583,6 +595,88 @@ function drawMinister() {
         <span class="t-st ${p.status}">${p.status === 'confirmed' ? '✓' : p.status === 'declined' ? '✕' : '•'}</span>
         <b>${esc(p.name)}</b><span class="muted small">${esc(p.functions.join(' · '))}</span></div>`).join('')}`;
   }).catch(() => { const el = $('#minTeam'); if (el) el.innerHTML = ''; });
+}
+
+// ---------------------------------------------------------------- preparação do culto (checklist de quem ministra)
+const SENT_KEY = 'cifras.sentList';
+const sentList = () => { try { return JSON.parse(localStorage.getItem(SENT_KEY)) || {}; } catch (e) { return {}; } };
+async function shareAndMark(st) {
+  await shareSet(st);
+  const m = sentList(); m[st.id] = Date.now(); localStorage.setItem(SENT_KEY, JSON.stringify(m));
+  if ($('#prep')) drawMinister();
+}
+
+function drawPrep(st, items, team) {
+  const el = $('#prep');
+  if (!el) return;
+  const ok = team ? team.filter(p => p.status === 'confirmed').length : 0;
+  const steps = [
+    { done: items.length > 0, label: 'Montar repertório', info: items.length ? `${items.length} música(s)` : 'nenhuma música ainda', act: 'songs', btn: items.length ? 'Editar' : 'Montar' },
+    { done: !!st.rehearsalAt, label: 'Marcar ensaio', info: st.rehearsalAt ? `${fmtShort(st.rehearsalAt)} às ${fmtTime(st.rehearsalAt)}` : 'sem data', act: 'times', btn: st.rehearsalAt ? 'Mudar' : 'Marcar' },
+    { done: !!st.arrivalAt, label: 'Chegada na igreja', info: st.arrivalAt ? `às ${fmtTime(st.arrivalAt)}` : 'sem horário', act: 'times', btn: st.arrivalAt ? 'Mudar' : 'Definir' },
+    { done: !!sentList()[st.id], label: 'Enviar a lista para a equipe', info: sentList()[st.id] ? 'enviada' : 'pelo WhatsApp', act: items.length ? 'share' : '', btn: 'Enviar' },
+    { done: !!team && team.length > 0 && ok === team.length, label: 'Equipe confirmada', info: team ? `${ok} de ${team.length}` : '…', act: '', btn: '' },
+  ];
+  const left = steps.filter(x => !x.done).length;
+  el.innerHTML = `<div class="muted small" style="margin:14px 0 4px">✅ Preparação · ${left ? `falta${left > 1 ? 'm' : ''} ${left}` : 'tudo pronto 🙌'}</div>
+    ${steps.map(x => `<div class="p-step${x.done ? ' done' : ''}">
+      <span class="p-ck">${x.done ? '✓' : ''}</span>
+      <span class="grow"><b>${esc(x.label)}</b><span class="muted small"> · ${esc(x.info)}</span></span>
+      ${x.act && (!x.done || x.act !== 'share') ? `<button class="btn sm${x.done ? '' : ' primary'}" data-do="${x.act}">${esc(x.btn)}</button>` : ''}
+    </div>`).join('')}`;
+}
+
+// ensaio (dia e hora) e chegada (hora, no dia do culto)
+function openTimes(st) {
+  const el = document.createElement('div');
+  el.className = 'picker';
+  const pad = n => String(n).padStart(2, '0');
+  const dtLocal = iso => { const d = new Date(iso); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+  const hm = iso => { const d = new Date(iso); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+  el.innerHTML = `<div class="sheet stack">
+    <div class="row"><strong class="grow">Ensaio e chegada</strong><button class="icon-btn" data-close aria-label="Fechar">✕</button></div>
+    <label class="field">🎤 Ensaio (dia e hora)<input type="datetime-local" id="tReh" value="${st.rehearsalAt ? dtLocal(st.rehearsalAt) : ''}"></label>
+    <label class="field">🕐 Chegada na igreja (${esc(fmtShort(st.startsAt || st.date + 'T12:00:00'))})<input type="time" id="tArr" value="${st.arrivalAt ? hm(st.arrivalAt) : ''}"></label>
+    <p class="muted small" style="margin:0">A equipe vê os horários no Início.</p>
+    <p class="msg" id="tMsg"></p>
+    <button class="btn primary" id="tSave">Salvar</button>
+  </div>`;
+  document.body.appendChild(el);
+  el.onclick = e => { if (e.target === el || e.target.closest('[data-close]')) el.remove(); };
+  $('#tSave', el).onclick = e => busy(e.target, $('#tMsg', el), async () => {
+    const reh = $('#tReh', el).value ? new Date($('#tReh', el).value).toISOString() : null;
+    const arr = $('#tArr', el).value ? new Date(`${st.date}T${$('#tArr', el).value}:00`).toISOString() : null;
+    await cloudSetEventTimes(st.id, reh, arr);
+    st.rehearsalAt = reh; st.arrivalAt = arr; saveDB();
+    localStorage.removeItem('cifras.next'); // o cartão da escala busca de novo
+    el.remove(); toast('Horários salvos para a equipe');
+    drawMinister();
+  });
+}
+
+// ---------------------------------------------------------------- cartão para ligar os avisos
+async function drawPushCard(box) {
+  const st = await pushState().catch(() => 'unsupported');
+  if (st === 'on' || st === 'unsupported' || !box.isConnected) return;
+  const card = document.createElement('div');
+  card.className = 'card highlight';
+  card.style.marginTop = '12px';
+  card.innerHTML = st === 'install'
+    ? `<b>🔔 Receba o aviso 7 dias antes de ministrar</b>
+       <p class="muted small" style="margin:6px 0 0">No iPhone, os avisos só funcionam com o app na tela de início: toque em <b>Compartilhar</b> (□↑) → <b>Adicionar à Tela de Início</b>, abra o app por lá e volte aqui.</p>`
+    : st === 'denied'
+    ? `<b>🔕 Avisos bloqueados</b>
+       <p class="muted small" style="margin:6px 0 0">Libere as notificações deste app nas configurações do celular para receber o aviso 7 dias antes de ministrar.</p>`
+    : `<b>🔔 Receba o aviso 7 dias antes de ministrar</b>
+       <p class="muted small" style="margin:6px 0 10px">O app te lembra de montar o repertório, marcar o ensaio e a chegada.</p>
+       <p class="msg" id="pushMsg"></p>
+       <button class="btn primary" id="pushOn">Ativar avisos</button>`;
+  box.appendChild(card);
+  $('#pushOn', card)?.addEventListener('click', e => busy(e.target, $('#pushMsg', card), async () => {
+    await cloudPushEnable();
+    await cloudPushTest().catch(() => {});
+    card.remove(); toast('Avisos ativados 🔔');
+  }));
 }
 
 function drawVerse() {
@@ -1681,6 +1775,12 @@ function viewSettings() {
           <select id="acc"><option value="auto">Automático pelo tom</option><option value="sharp">Sempre sustenido (♯)</option><option value="flat">Sempre bemol (♭)</option></select>
         </label>
       </div>
+      ${inMinistry() && cloud.sb ? `<div class="card stack" id="pushBox">
+        <h2>🔔 Avisos no celular</h2>
+        <p class="muted small" style="margin:0" id="pushTxt">Verificando…</p>
+        <p class="msg" id="pushMsg"></p>
+        <div class="row" id="pushBtns"></div>
+      </div>` : ''}
       <div class="card stack">
         <h2>Backup e compartilhamento</h2>
         <p class="muted small" style="margin:0">As músicas ficam salvas neste aparelho. Exporte um arquivo para fazer backup ou enviar para outro integrante do ministério, que pode importar no app dele.</p>
@@ -1693,6 +1793,27 @@ function viewSettings() {
       <p class="muted small" style="text-align:center">Cifras do Louvor · feito para servir 🙏<br><span id="appVer"></span></p>
     </div>`;
   window.caches?.keys().then(ks => { const v = ks.map(k => k.match(/^cifras-v(\d+)$/)?.[1]).filter(Boolean).sort((a, b) => b - a)[0]; if (v && $('#appVer')) $('#appVer').textContent = 'Versão ' + v; });
+  if ($('#pushBox')) {
+    const drawPush = async () => {
+      const st = await pushState().catch(() => 'unsupported');
+      $('#pushTxt').innerHTML = {
+        on: 'Ligados neste celular. Quem ministra é avisado 7 dias antes do culto.',
+        off: 'Desligados. Ative para ser avisado das suas escalas.',
+        denied: 'Bloqueados. Libere as notificações deste app nas configurações do celular.',
+        install: 'No iPhone, adicione o app à tela de início (Compartilhar → Adicionar à Tela de Início) e abra por lá para ativar.',
+        unsupported: 'Este navegador não recebe avisos.',
+      }[st];
+      $('#pushBtns').innerHTML = st === 'off' ? '<button class="btn primary" id="pOn">Ativar avisos</button>'
+        : st === 'on' ? '<button class="btn" id="pTest">Mandar aviso de teste</button>' : '';
+      $('#pOn')?.addEventListener('click', e => busy(e.target, $('#pushMsg'), async () => { await cloudPushEnable(); toast('Avisos ativados 🔔'); drawPush(); }));
+      $('#pTest')?.addEventListener('click', e => busy(e.target, $('#pushMsg'), async () => {
+        await cloudPushEnable(); // garante que este celular está cadastrado
+        const r = await cloudPushTest();
+        toast(r?.ok ? 'Aviso enviado — confira as notificações' : 'Não chegou em nenhum aparelho');
+      }));
+    };
+    drawPush();
+  }
   $('#theme').value = prefs.theme;
   $('#acc').value = prefs.accidentals;
   $('#theme').onchange = e => { prefs.theme = e.target.value; savePrefs(); applyTheme(); };
