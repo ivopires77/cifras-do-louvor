@@ -1,5 +1,7 @@
 // Acessos da equipe. Ações:
 //  create   -> o líder cria o acesso (nome + senha provisória) de alguém da lista
+//  pending  -> o líder vê quem ainda não fez o primeiro acesso
+//  reset    -> o líder gera outra senha provisória para quem ainda não fez o primeiro acesso
 //  complete -> a pessoa, no primeiro acesso, informa e-mail, nascimento e nova senha
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
@@ -30,16 +32,48 @@ Deno.serve(async (req) => {
     if (whoErr || !who.user) return fail(401, 'Entre na sua conta de novo.');
     const me = who.user;
     const body = await req.json().catch(() => ({}));
+    const leads = async (ministryId: string) => {
+      if (me.app_metadata?.first_access) return false;
+      const { data } = await admin.from('members').select('role')
+        .eq('ministry_id', ministryId).eq('user_id', me.id).eq('active', true).maybeSingle();
+      return data?.role === 'leader';
+    };
+
+    if (body.action === 'pending') {
+      const ministry = String(body.ministry_id || '');
+      if (!(await leads(ministry))) return fail(403, 'Só um líder pode ver isso.');
+      const { data: rows } = await admin.from('roster').select('id, user_id').eq('ministry_id', ministry).not('user_id', 'is', null);
+      const checks = await Promise.all((rows || []).map(async (r) => {
+        const { data } = await admin.auth.admin.getUserById(r.user_id);
+        return data.user?.app_metadata?.first_access === true ? r.id : null;
+      }));
+      return reply(200, { pending: checks.filter(Boolean) });
+    }
+
     const password = typeof body.password === 'string' ? body.password : '';
     if (password.length < 6) return fail(400, 'A senha precisa ter pelo menos 6 caracteres.');
 
-    if (body.action === 'create') {
-      if (me.app_metadata?.first_access) return fail(403, 'Termine o seu primeiro acesso antes.');
+    if (body.action === 'create' || body.action === 'reset') {
       const { data: r } = await admin.from('roster').select('*').eq('id', String(body.roster_id || '')).maybeSingle();
       if (!r) return fail(404, 'Pessoa não encontrada.');
-      const { data: lead } = await admin.from('members').select('role')
-        .eq('ministry_id', r.ministry_id).eq('user_id', me.id).eq('active', true).maybeSingle();
-      if (lead?.role !== 'leader') return fail(403, 'Só um líder pode criar acessos.');
+      if (!(await leads(r.ministry_id))) return fail(403, 'Só um líder pode criar acessos.');
+
+      if (body.action === 'reset') {
+        if (!r.user_id) return fail(404, 'Essa pessoa ainda não tem acesso.');
+        const { data: mate } = await admin.from('members').select('user_id')
+          .eq('ministry_id', r.ministry_id).eq('user_id', r.user_id).maybeSingle();
+        if (!mate) return fail(404, 'Essa pessoa não está no ministério.');
+        const { data: t } = await admin.auth.admin.getUserById(r.user_id);
+        // depois do primeiro acesso a senha é só da pessoa: o líder não mexe mais
+        if (t.user?.app_metadata?.first_access !== true) return fail(409, `${r.name} já fez o primeiro acesso.`);
+        const up = await admin.auth.admin.updateUserById(t.user.id, { password });
+        if (up.error) {
+          if (up.error.code === 'weak_password') return fail(400, 'Senha fraca demais. Use outra.');
+          console.error('reset', up.error.code, up.error.message);
+          return fail(500, 'Não foi possível gerar a nova senha.');
+        }
+        return reply(200, { login: (t.user.email || '').replace(LOGIN_DOMAIN, '') });
+      }
       if (r.user_id) return fail(409, `${r.name} já tem acesso.`);
 
       const login = slug(r.name);

@@ -249,6 +249,7 @@ body.song-mode .toast { bottom: calc(150px + env(safe-area-inset-bottom)); }
 .member.pending { cursor: default; }
 .member.pending .info { opacity: .6; }
 .member .btn { white-space: nowrap; }
+.member .btn[hidden] { display: none; }
 .card.highlight { border-color: var(--accent); }
 
 /* ---------- metrônomo ---------- */

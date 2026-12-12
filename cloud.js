@@ -93,7 +93,8 @@ async function teamAccess(body) {
   try { msg = (await error.context.json()).error; } catch (e) { /* sem corpo */ }
   throw msg ? Object.assign(new Error(msg), { friendly: true }) : error;
 }
-const cloudCreateAccess = (rosterId, password) => teamAccess({ action: 'create', roster_id: rosterId, password });
+const cloudCreateAccess = (rosterId, password, again) => teamAccess({ action: again ? 'reset' : 'create', roster_id: rosterId, password });
+const cloudPendingAccess = async () => (await teamAccess({ action: 'pending', ministry_id: cloud.ministry.id })).pending;
 async function cloudCompleteAccess(email, birthDate, password) {
   await teamAccess({ action: 'complete', email, birth_date: birthDate, password });
   const { error } = await cloud.sb.auth.refreshSession();

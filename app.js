@@ -1389,6 +1389,7 @@ async function drawMinistry() {
       return `<li class="member" data-uid="${m.user_id}">
         <div class="info"><div class="t">${esc(r?.name || m.name)}${m.role === 'leader' ? ' <span class="badge">Líder</span>' : ''}</div>
         <div class="chips">${chips(m.functions)}</div></div>
+        ${leader && r ? `<button class="btn sm" data-access="${r.id}" hidden>📤 Reenviar</button>` : ''}
         ${leader ? '<span class="muted">✏️</span>' : ''}
       </li>`;
     });
@@ -1401,12 +1402,19 @@ async function drawMinistry() {
     if (leader) {
       $('#team').onclick = e => {
         const acc = e.target.closest('[data-access]');
-        if (acc) { createAccess(free.find(r => r.id === acc.dataset.access)); return; }
+        if (acc) { const r = roster.find(x => x.id === acc.dataset.access); createAccess(r, !!r.user_id); return; }
         const li = e.target.closest('[data-uid]');
         if (!li) return;
         const m = members.find(x => x.user_id === li.dataset.uid);
         editMember(m, byUser[m.user_id]?.name || m.name);
       };
+      // quem recebeu a senha provisória e ainda não entrou: dá para reenviar
+      cloudPendingAccess().then(ids => ids.forEach(id => {
+        const b = $(`#team [data-access="${id}"]`);
+        if (!b) return;
+        b.hidden = false;
+        $('.t', b.closest('li'))?.insertAdjacentHTML('beforeend', ' <span class="muted small">· falta o primeiro acesso</span>');
+      })).catch(() => {});
     }
   } catch (err) {
     $('#team').innerHTML = `<li class="muted small">${esc(cloudError(err))}</li>`;
@@ -1414,17 +1422,17 @@ async function drawMinistry() {
 }
 
 // o líder define a senha provisória; a pessoa troca no primeiro acesso
-function createAccess(r) {
+function createAccess(r, again = false) {
   const el = document.createElement('div');
   el.className = 'picker';
   el.innerHTML = `<div class="sheet">
-    <div class="row"><strong class="grow">Criar acesso: ${esc(r.name)}</strong><button class="icon-btn" data-close aria-label="Fechar">✕</button></div>
+    <div class="row"><strong class="grow">${again ? 'Reenviar acesso' : 'Criar acesso'}: ${esc(r.name)}</strong><button class="icon-btn" data-close aria-label="Fechar">✕</button></div>
     <form class="stack" id="accForm">
-      <p class="muted small" style="margin:0">${esc(r.name)} entra com o nome <b>${esc(loginSlug(r.name))}</b> e esta senha provisória. No primeiro acesso, o app pede e-mail, data de nascimento e uma senha nova.</p>
+      <p class="muted small" style="margin:0">${esc(r.name)} entra com o nome <b>${esc(loginSlug(r.name))}</b> e esta senha provisória.${again ? ' <b>A senha anterior deixa de funcionar.</b>' : ''} No primeiro acesso, o app pede e-mail, data de nascimento e uma senha nova.</p>
       <label class="field">Senha provisória<input name="password" required minlength="6" autocomplete="off" autocapitalize="none" placeholder="Pelo menos 6 caracteres"></label>
       <button class="link-btn" type="button" id="suggest">🎲 Sugerir senha</button>
       <p class="form-msg" id="accMsg"></p>
-      <button class="btn primary" type="submit">Criar acesso</button>
+      <button class="btn primary" type="submit">${again ? 'Gerar nova senha' : 'Criar acesso'}</button>
     </form>
   </div>`;
   document.body.appendChild(el);
@@ -1438,11 +1446,11 @@ function createAccess(r) {
     e.preventDefault();
     const password = form.elements.password.value;
     busy(form.querySelector('[type=submit]'), $('#accMsg', el), async () => {
-      const { login } = await cloudCreateAccess(r.id, password);
+      const { login } = await cloudCreateAccess(r.id, password, again);
       created = true;
       const text = `Oi, ${r.name}! Seu acesso ao app Cifras do Louvor:\n${location.origin + location.pathname}#/conta\n\nNome: ${login}\nSenha provisória: ${password}\n\nNo primeiro acesso, o app pede seu e-mail, sua data de nascimento e uma senha nova.`;
-      form.innerHTML = `<p style="margin:0">✓ Acesso criado para <b>${esc(r.name)}</b>.</p>
-        <p class="muted small" style="margin:0">Envie agora: a senha provisória não aparece de novo.</p>
+      form.innerHTML = `<p style="margin:0">✓ ${again ? 'Nova senha criada' : 'Acesso criado'} para <b>${esc(r.name)}</b>.</p>
+        <p class="muted small" style="margin:0">Envie agora. Se esquecer, use <b>📤 Reenviar</b> na lista da equipe.</p>
         <button class="btn primary" type="button" id="sendAcc">📤 Enviar para ${esc(r.name)}</button>`;
       $('#sendAcc', el).onclick = async () => {
         try {
