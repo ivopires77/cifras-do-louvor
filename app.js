@@ -335,7 +335,11 @@ function setShell({ title, back, actions = '', tab, wide = false, songMode = fal
   $$('#tabbar a').forEach(a => a.classList.toggle('active', a.dataset.tab === tab));
 }
 
+// música salva sem tom: usa o primeiro acorde (sem isso não dá para mostrar o tom do capotraste)
+const fillKeys = () => db.songs.forEach(s => { if (!s.key) s.key = detectKey(s.content || ''); });
+
 function route() {
+  fillKeys();
   stopScroll();
   metroStop();
   cleanupPrint();
@@ -667,7 +671,7 @@ function viewSong(id, q) {
     if (lbl) lbl.textContent = semis ? (semis > 0 ? '+' : '') + semis : 'Tom';
     const capoSel = $('#capoSel');
     capoSel.innerHTML = Array.from({ length: 10 }, (_, c) => {
-      const shape = song.key && c ? ` · ${esc(transposeKey(song.key, semis - c, useFlats(song, semis - c)))}` : '';
+      const shape = song.key && c ? ` · tom ${esc(transposeKey(song.key, semis - c, useFlats(song, semis - c)))}` : '';
       return `<option value="${c}">${c ? c + 'ª casa' + shape : 'Sem'}</option>`;
     }).join('');
     capoSel.value = String(capo);
