@@ -1502,8 +1502,9 @@ function viewSettings() {
         </div>
         <p class="muted small" style="margin:0">${db.songs.length} música(s) · ${db.sets.length} repertório(s)</p>
       </div>
-      <p class="muted small" style="text-align:center">Cifras do Louvor · feito para servir 🙏</p>
+      <p class="muted small" style="text-align:center">Cifras do Louvor · feito para servir 🙏<br><span id="appVer"></span></p>
     </div>`;
+  window.caches?.keys().then(ks => { const v = ks.map(k => k.match(/^cifras-v(\d+)$/)?.[1]).filter(Boolean).sort((a, b) => b - a)[0]; if (v && $('#appVer')) $('#appVer').textContent = 'Versão ' + v; });
   $('#theme').value = prefs.theme;
   $('#acc').value = prefs.accidentals;
   $('#theme').onchange = e => { prefs.theme = e.target.value; savePrefs(); applyTheme(); };
@@ -1554,5 +1555,18 @@ if (cloudOk) {
   }).catch(() => { /* sem internet: segue com os dados do aparelho */ });
 }
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
-  navigator.serviceWorker.register('sw.js').catch(() => {});
+  const hadVersion = !!navigator.serviceWorker.controller;
+  let updated = false;
+  // versão nova: recarrega na hora, ou ao sair da tela se a pessoa estiver digitando
+  const applyUpdate = () => {
+    if (!updated || /^#\/(edit|new)/.test(location.hash) || $('.picker') || /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '')) return;
+    updated = false;
+    location.reload();
+  };
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (hadVersion) { updated = true; applyUpdate(); } });
+  window.addEventListener('hashchange', applyUpdate);
+  navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(reg => {
+    // no celular o app fica aberto em segundo plano: procura versão nova quando a pessoa volta
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') { reg.update().catch(() => {}); applyUpdate(); } });
+  }).catch(() => {});
 }
