@@ -377,3 +377,29 @@ create policy member_private_select on public.member_private for select to authe
 grant insert (user_id, birth_date) on public.member_private to authenticated;
 create policy member_private_insert on public.member_private for insert to authenticated
   with check (user_id = auth.uid() and birth_date between date '1900-01-01' and current_date);
+
+-- =============================================================== quem ministra monta o repertório do próprio culto
+-- a pessoa escalada como Ministrante num culto pode mexer nas músicas desse culto (ordem, tom)
+-- e no roteiro (observações). O resto do culto (data, horário, escala) continua só com os líderes.
+create or replace function public.is_event_minister(e uuid)
+returns boolean language sql stable security definer set search_path = public as $$
+  select auth.uid() is not null and exists (
+    select 1 from event_team
+     where event_id = e and function = 'Ministrante'
+       and (user_id = auth.uid() or roster_id in (select id from roster where user_id = auth.uid())));
+$$;
+
+create policy event_songs_minister_write on public.event_songs for all to authenticated
+  using (public.is_event_minister(event_id)) with check (public.is_event_minister(event_id));
+
+create or replace function public.set_event_notes(p_event uuid, p_notes text)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not (is_event_minister(p_event) or is_leader(event_ministry(p_event))) then raise exception 'not allowed'; end if;
+  update events set notes = left(coalesce(p_notes, ''), 4000) where id = p_event;
+end $$;
+
+revoke execute on function public.is_event_minister(uuid) from public, anon;
+revoke execute on function public.set_event_notes(uuid, text) from public, anon;
+grant execute on function public.is_event_minister(uuid) to authenticated;
+grant execute on function public.set_event_notes(uuid, text) to authenticated;

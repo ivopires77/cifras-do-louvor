@@ -287,12 +287,14 @@ async function cloudUploadLocalSongs(onProgress) {
 
 // ---------------------------------------------------------------- repertórios = cultos (events)
 // no ministério, cada repertório é um culto: todos veem, só líderes editam
-const eventToSet = (ev, rows, local) => {
+const eventToSet = (ev, rows, local, mine) => {
   const oldItems = local?.items || [];
   return {
-    id: ev.id, remote: true,
+    id: ev.id, remote: true, mine: mine || local?.mine || [], // mine: minhas funções neste culto
+
     name: ev.title, date: localDate(new Date(ev.starts_at)), notes: ev.notes || '',
     startsAt: ev.starts_at, published: ev.published,
+    arrivalAt: ev.arrival_at, rehearsalAt: ev.rehearsal_at, youtube: ev.youtube_playlist, spotify: ev.spotify_playlist,
     items: rows.sort((a, b) => a.position - b.position).map((r, i) => ({
       songId: r.song_id, tp: r.transpose,
       capo: (oldItems.find(o => o.rowId === r.id) || oldItems[i] || {}).capo || 0, // capo é pessoal
@@ -312,8 +314,11 @@ async function syncSets() {
     if (r.error) throw r.error;
     rows = r.data;
   }
+  const team = await cloud.sb.from('event_team').select('event_id, function').eq('user_id', cloud.user.id);
+  if (team.error) throw team.error;
+  const mineOf = id => team.data.filter(r => r.event_id === id).map(r => r.function);
   const local = Object.fromEntries(db.sets.map(s => [s.id, s]));
-  const remote = evs.map(ev => eventToSet(ev, rows.filter(r => r.event_id === ev.id), local[ev.id]));
+  const remote = evs.map(ev => eventToSet(ev, rows.filter(r => r.event_id === ev.id), local[ev.id], mineOf(ev.id)));
   db.sets = [...db.sets.filter(s => !s.remote), ...remote];
   saveDB();
 }
@@ -361,6 +366,25 @@ async function cloudSaveSet(st) {
   if (!db.sets.includes(target)) db.sets.push(target);
   saveDB();
   return target;
+}
+
+// quem ministra (sem ser líder) grava só as músicas do culto e o roteiro; data, horário e escala ficam com o líder
+async function cloudSaveSetSongs(st) {
+  const del = await cloud.sb.from('event_songs').delete().eq('event_id', st.id);
+  if (del.error) throw del.error;
+  let rows = [];
+  if (st.items.length) {
+    const ins = await cloud.sb.from('event_songs')
+      .insert(st.items.map((it, i) => ({ event_id: st.id, song_id: it.songId, position: i, transpose: it.tp || 0 })))
+      .select();
+    if (ins.error) throw ins.error;
+    rows = ins.data;
+  }
+  const n = await cloud.sb.rpc('set_event_notes', { p_event: st.id, p_notes: st.notes || '' });
+  if (n.error) throw n.error;
+  rows.sort((a, b) => a.position - b.position).forEach((r, i) => { if (st.items[i]) st.items[i].rowId = r.id; });
+  saveDB();
+  return st;
 }
 
 // repertório local que sobe: se já existe culto no mesmo dia, junta nele

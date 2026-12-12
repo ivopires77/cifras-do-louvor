@@ -238,7 +238,7 @@ body.song-mode .toast { bottom: calc(150px + env(safe-area-inset-bottom)); }
 .banner { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-radius: var(--radius); background: color-mix(in srgb, var(--accent) 14%, var(--surface)); border: 1px solid var(--accent); text-decoration: none; font-size: .92rem; }
 .banner span { margin-left: auto; font-size: 1.2rem; }
 .sync-line { display: flex; align-items: center; justify-content: space-between; color: var(--muted); font-size: .9rem; }
-.link-btn { background: none; border: none; color: var(--accent); cursor: pointer; padding: 6px 0; font-weight: 600; }
+.link-btn { text-decoration: none; background: none; border: none; color: var(--accent); cursor: pointer; padding: 6px 0; font-weight: 600; }
 .link-btn.danger { color: var(--danger); }
 .code-box { font-family: var(--mono); font-size: 1.6rem; font-weight: 700; letter-spacing: .15em; color: var(--chord); }
 .code-input { text-transform: uppercase; letter-spacing: .15em; font-family: var(--mono); }
@@ -285,3 +285,25 @@ body.song-mode .toast { bottom: calc(150px + env(safe-area-inset-bottom)); }
   .p-cover li small { color: #666; font-size: 11pt; }
   .p-cover li b { display: inline-block; min-width: 3em; text-align: center; border: 1px solid #999; border-radius: 4pt; font-size: 12pt; }
 }
+
+/* ---------- perfil e tela de quem ministra ---------- */
+.profiles { display: flex; flex-direction: column; gap: 10px; }
+.profile-btn { display: flex; align-items: center; gap: 14px; width: 100%; padding: 16px; text-align: left; cursor: pointer;
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.profile-btn:active, .profile-btn.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, var(--surface)); }
+.profile-btn .p-ic { font-size: 1.8rem; width: 2.2rem; text-align: center; }
+.profile-btn .p-tx { display: flex; flex-direction: column; gap: 2px; flex: 1; }
+.profile-btn .p-tx b { font-size: 1.05rem; }
+.p-go { margin-left: auto; color: var(--muted); font-size: 1.3rem; }
+.profile-line { display: flex; align-items: center; gap: 8px; font-size: .9rem; color: var(--muted); }
+.profile-line b { color: var(--text); }
+.profile-line .link-btn { margin-left: auto; }
+.m-list { list-style: none; margin: 0; padding: 0; }
+.m-list li { display: flex; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--border); cursor: pointer; }
+.m-list li:last-child { border-bottom: none; }
+.m-list .num { width: 1.4rem; color: var(--muted); text-align: right; }
+.m-notes { margin-top: 12px; padding: 10px 12px; border-radius: 10px; background: var(--surface-2); font-size: .95rem; }
+.m-other { display: flex; align-items: baseline; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--border); text-decoration: none; }
+.m-other:last-child { border-bottom: none; }
+.no-txt { color: var(--danger); }
+.key-sel { padding: 4px 6px; border-radius: 8px; border: 1px solid var(--accent); background: var(--surface-2); color: var(--accent); font-weight: 600; }

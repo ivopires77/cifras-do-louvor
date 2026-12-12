@@ -303,6 +303,9 @@ const savePrefs = () => localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
 
 const getSong = id => db.songs.find(s => s.id === id);
 const getSet = id => db.sets.find(s => s.id === id);
+const isSetMinister = st => !!(st && st.remote && (st.mine || []).includes('Ministrante'));
+const canEditSet = st => !!st && (!st.remote || isLeader() || isSetMinister(st));
+const saveSetCloud = st => (isLeader() ? cloudSaveSet(st) : cloudSaveSetSongs(st));
 const byTitle = (a, b) => a.title.localeCompare(b.title, 'pt-BR', { sensitivity: 'base' });
 
 function useFlats(song, semis) {
@@ -354,8 +357,9 @@ function route() {
   window.scrollTo(0, 0);
   if (cloud.user && cloud.firstAccess && cloud.sb) return viewFirstAccess();
   if (cloud.user && cloud.needBirth) return viewBirth();
+  if (needProfile() || p0 === 'perfil') return viewProfile();
   switch (p0) {
-    case undefined: return viewHome();
+    case undefined: return profile() === 'Ministrante' ? viewMinister() : viewHome();
     case 'songs': return viewSongs();
     case 'song': return viewSong(p1, q);
     case 'edit': return viewEdit(p1);
@@ -406,21 +410,182 @@ function daysUntil(dateStr) {
   return n <= 0 ? 'Hoje' : n === 1 ? 'Amanhã' : `Em ${n} dias`;
 }
 
-function viewHome() {
-  setShell({ title: 'Cifras do Louvor', tab: 'home' });
+// ============================================================ perfil: quem tem mais de uma função escolhe ao abrir o app
+// a escolha vale enquanto o app estiver aberto (sessionStorage); ao abrir de novo, pergunta outra vez
+const PROFILE_KEY = 'cifras.profile';
+const PROFILE_INFO = {
+  Ministrante: ['🎤', 'Monta o repertório e conduz o culto'],
+  'Backing vocal': ['🎙️', 'Letras grandes, sem cifra'],
+  'Violão': ['🎸', 'Cifras no tom do culto, com capotraste'],
+  Teclado: ['🎹', 'Cifras no tom do culto'],
+  Baixo: ['🎸', 'Cifras no tom do culto'],
+  Guitarra: ['🎸', 'Cifras no tom do culto'],
+  Bateria: ['🥁', 'Letra, BPM e metrônomo'],
+  Sonoplastia: ['🎚️', 'Ordem das músicas e letras'],
+};
+const LYRICS_ONLY = ['Backing vocal', 'Bateria', 'Sonoplastia'];
+const pIcon = f => (PROFILE_INFO[f] || ['🎵'])[0];
+function profile() {
+  const f = inMinistry() ? cloud.functions || [] : [];
+  if (f.length <= 1) return f[0] || null;
+  const p = sessionStorage.getItem(PROFILE_KEY);
+  return f.includes(p) ? p : null;
+}
+const needProfile = () => inMinistry() && (cloud.functions || []).length > 1 && !profile();
+function setProfile(p) {
+  sessionStorage.setItem(PROFILE_KEY, p);
+  prefs.showChords = !LYRICS_ONLY.includes(p); // vocal e bateria abrem só com a letra (dá para ligar a cifra na música)
+  savePrefs();
+}
+function profileLine() {
+  const p = profile();
+  if (!p) return '';
+  return `<div class="profile-line"><span>${pIcon(p)} Perfil: <b>${esc(p)}</b></span>
+    ${(cloud.functions || []).length > 1 ? '<a class="link-btn" href="#/perfil">Trocar</a>' : ''}</div>`;
+}
+
+function viewProfile() {
+  if ((cloud.functions || []).length < 2 || !inMinistry()) { location.hash = '#/'; return; }
+  setShell({ title: 'Escolha o perfil', tab: 'home' });
+  const first = needProfile();
+  $('#tabbar').hidden = first; // na abertura, só segue depois de escolher
+  const cur = profile();
+  const name = (cloud.user?.name || '').split(' ')[0];
+  view.innerHTML = `
+    <div class="stack narrow">
+      <p class="greet">Olá${name ? `, <b>${esc(name)}</b>` : ''}!</p>
+      <p class="muted" style="margin:0">Você tem mais de uma função no ministério. Como vai usar o app agora?</p>
+      <div class="profiles">${cloud.functions.map(f => `
+        <button class="profile-btn${f === cur ? ' on' : ''}" data-p="${esc(f)}">
+          <span class="p-ic">${pIcon(f)}</span>
+          <span class="p-tx"><b>${esc(f)}</b><span class="muted small">${esc((PROFILE_INFO[f] || ['', ''])[1])}</span></span>
+          <span class="p-go">›</span>
+        </button>`).join('')}</div>
+      <p class="muted small" style="margin:0;text-align:center">Dá para trocar depois, no Início.</p>
+    </div>`;
+  $('.profiles').onclick = e => {
+    const b = e.target.closest('[data-p]');
+    if (!b) return;
+    setProfile(b.dataset.p);
+    toast(`Perfil: ${b.dataset.p}`);
+    if (location.hash === '#/' || location.hash === '') route(); else location.hash = '#/';
+  };
+}
+
+// ---------------------------------------------------------------- tela de quem ministra
+const setTime = st => new Date(st.startsAt || st.date + 'T12:00:00').getTime();
+const songKey = (s, tp) => (s.key ? transposeKey(s.key, tp || 0, useFlats(s, tp || 0)) : '');
+
+function setShareText(st) {
+  const lines = [`${st.name} — ${fmtDate(st.date)}`, ''];
+  st.items.forEach((it, i) => {
+    const s = getSong(it.songId);
+    if (!s) return;
+    const k = songKey(s, it.tp);
+    lines.push(`${i + 1}. ${s.title}${k ? ` (${k})` : ''}${s.artist ? ' — ' + s.artist : ''}`);
+  });
+  if (st.notes) lines.push('', st.notes);
+  return lines.join('\n');
+}
+async function shareSet(st) {
+  const text = setShareText(st);
+  try {
+    if (navigator.share) await navigator.share({ title: st.name, text });
+    else { await navigator.clipboard.writeText(text); toast('Lista copiada — cole no WhatsApp'); }
+  } catch (e) { /* cancelado */ }
+}
+
+function viewMinister() {
+  setShell({ title: 'Ministrar', tab: 'home' });
   const h = new Date().getHours();
   const hello = h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite';
   const first = (cloud.user?.name || '').split(' ')[0];
   view.innerHTML = `
     <div class="stack narrow">
       <p class="greet">${hello}${first ? `, <b>${esc(first)}</b>` : ''}!</p>
+      ${profileLine()}
+      <div id="minBox"></div>
       <div class="card verse" id="verseCard">
         <div class="row"><span class="muted small grow">📖 Versículo do dia</span><button class="link-btn" id="shareVerse" hidden>Compartilhar</button></div>
         <p class="v-text muted">Carregando…</p>
       </div>
-      <div id="nextBox"></div>
     </div>`;
+  drawVerse();
+  drawMinister();
+  // o app pode ter ficado aberto em segundo plano: busca o repertório atualizado
+  if (cloud.sb && Date.now() - (cloud.lastSync || 0) > 60e3) {
+    syncSongs().then(() => { if ($('#minBox')) drawMinister(); }).catch(() => {});
+  }
+}
 
+function drawMinister() {
+  const box = $('#minBox');
+  if (!box) return;
+  const since = Date.now() - 3 * 3600e3; // inclui o culto que está acontecendo
+  const mine = db.sets.filter(st => isSetMinister(st) && setTime(st) >= since).sort((a, b) => setTime(a) - setTime(b));
+  if (!mine.length) {
+    box.innerHTML = `<div class="card"><div class="muted small">🎤 Ministração</div>
+      <p style="margin:8px 0 0">Você não está escalado para ministrar nos próximos cultos.</p>
+      <p class="muted small" style="margin:6px 0 0">Quando o líder te escalar como Ministrante, o culto aparece aqui para você montar o repertório.</p></div>
+      <div id="nextBox" style="margin-top:12px"></div>`;
+    drawNext();
+    return;
+  }
+  const st = mine[0];
+  const items = st.items.filter(it => getSong(it.songId));
+  const when = st.startsAt || st.date + 'T12:00:00';
+  box.innerHTML = `
+    <div class="card next scaled">
+      <div class="row"><span class="muted small grow">🎤 Você ministra</span><span class="countdown">${daysUntil(when)}</span></div>
+      <h2 class="n-date">${esc(fmtDay(when))}${st.startsAt ? ' · ' + fmtTime(st.startsAt) : ''}</h2>
+      <div class="muted">${esc(st.name)}</div>
+      <div class="n-times">
+        ${st.arrivalAt ? `<span>🕐 Chegada <b>${fmtTime(st.arrivalAt)}</b></span>` : ''}
+        ${st.rehearsalAt ? `<span>🎤 Ensaio <b>${esc(fmtShort(st.rehearsalAt))} ${fmtTime(st.rehearsalAt)}</b></span>` : ''}
+      </div>
+      <div class="muted small" style="margin:14px 0 6px">🎵 Repertório${items.length ? ` · ${items.length} música(s)` : ''}</div>
+      ${items.length ? `<ol class="m-list">${items.map((it, i) => {
+        const s = getSong(it.songId);
+        const k = songKey(s, it.tp);
+        return `<li data-open="${st.items.indexOf(it)}"><span class="num">${i + 1}</span>
+          <span class="grow"><b>${esc(s.title)}</b>${s.bpm ? `<span class="muted small"> · ${esc(s.bpm)} bpm</span>` : ''}</span>
+          ${k ? `<span class="badge">${esc(k)}</span>` : ''}</li>`;
+      }).join('')}</ol>`
+        : '<p class="muted" style="margin:0">Nenhuma música ainda. Monte o repertório para a equipe poder ensaiar.</p>'}
+      ${st.notes ? `<div class="m-notes"><div class="muted small">📝 Roteiro</div><div>${esc(st.notes).replace(/\n/g, '<br>')}</div></div>` : ''}
+      <div class="row" style="margin-top:12px">
+        <a class="btn ${items.length ? '' : 'primary'} grow" href="#/set/${st.id}">✏️ ${items.length ? 'Editar repertório' : 'Montar repertório'}</a>
+        ${items.length ? '<button class="btn primary grow" id="minPlay">▶ Ministrar</button>' : ''}
+      </div>
+      ${items.length ? `<div class="row" style="margin-top:8px">
+        <button class="btn grow" id="minShare">📤 Enviar lista</button>
+        ${st.youtube ? `<a class="btn grow" href="${esc(st.youtube)}" target="_blank" rel="noopener">▶️ Playlist</a>` : ''}
+      </div>` : ''}
+      <div class="team" id="minTeam"><div class="muted small" style="margin:12px 0 0">Carregando equipe…</div></div>
+    </div>
+    ${mine.length > 1 ? `<div class="card"><div class="muted small">Próximos cultos em que você ministra</div>
+      ${mine.slice(1).map(o => `<a class="m-other" href="#/set/${o.id}"><b>${esc(fmtShort(o.startsAt || o.date + 'T12:00:00'))}</b>
+        <span class="muted small">${esc(o.name)} · ${o.items.length ? o.items.length + ' música(s)' : 'sem músicas'}</span><span class="p-go">›</span></a>`).join('')}
+    </div>` : ''}`;
+  $('.m-list', box)?.addEventListener('click', e => {
+    const li = e.target.closest('[data-open]');
+    if (li) location.hash = `#/song/${st.items[li.dataset.open].songId}?set=${st.id}&i=${li.dataset.open}`;
+  });
+  $('#minPlay')?.addEventListener('click', () => { location.hash = `#/song/${items[0].songId}?set=${st.id}&i=${st.items.indexOf(items[0])}`; });
+  $('#minShare')?.addEventListener('click', () => shareSet(st));
+  cloudEventTeam(st.id).then(team => {
+    const el = $('#minTeam');
+    if (!el) return;
+    const ok = team.filter(p => p.status === 'confirmed').length;
+    const no = team.filter(p => p.status === 'declined').length;
+    el.innerHTML = `<div class="muted small" style="margin:14px 0 4px">🎶 Equipe · ${ok} de ${team.length} confirmaram${no ? ` · <b class="no-txt">${no} não pode${no > 1 ? 'm' : ''}</b>` : ''}</div>
+      ${team.map(p => `<div class="t-row${p.me ? ' me' : ''}">
+        <span class="t-st ${p.status}">${p.status === 'confirmed' ? '✓' : p.status === 'declined' ? '✕' : '•'}</span>
+        <b>${esc(p.name)}</b><span class="muted small">${esc(p.functions.join(' · '))}</span></div>`).join('')}`;
+  }).catch(() => { const el = $('#minTeam'); if (el) el.innerHTML = ''; });
+}
+
+function drawVerse() {
   verseOfDay().then(v => {
     const card = $('#verseCard');
     if (!card) return;
@@ -434,7 +599,25 @@ function viewHome() {
       try { if (navigator.share) await navigator.share({ text }); else { await navigator.clipboard.writeText(text); toast('Versículo copiado'); } } catch (e) { /* cancelado */ }
     };
   });
+}
 
+function viewHome() {
+  setShell({ title: 'Cifras do Louvor', tab: 'home' });
+  const h = new Date().getHours();
+  const hello = h < 12 ? 'Bom dia' : h < 18 ? 'Boa tarde' : 'Boa noite';
+  const first = (cloud.user?.name || '').split(' ')[0];
+  view.innerHTML = `
+    <div class="stack narrow">
+      <p class="greet">${hello}${first ? `, <b>${esc(first)}</b>` : ''}!</p>
+      ${profileLine()}
+      <div class="card verse" id="verseCard">
+        <div class="row"><span class="muted small grow">📖 Versículo do dia</span><button class="link-btn" id="shareVerse" hidden>Compartilhar</button></div>
+        <p class="v-text muted">Carregando…</p>
+      </div>
+      <div id="nextBox"></div>
+    </div>`;
+
+  drawVerse();
   drawNext();
 }
 
@@ -575,9 +758,9 @@ function viewSong(id, q) {
     if (item) item.tp = v; else song.tp = v;
     saveDB();
     // o tom do repertório do ministério vale para toda a equipe (o líder decide)
-    if (item && set.remote && isLeader()) {
+    if (item && set.remote && canEditSet(set)) {
       clearTimeout(setSemis.t);
-      setSemis.t = setTimeout(() => cloudSaveSet(set).catch(err => toast(cloudError(err))), 1500);
+      setSemis.t = setTimeout(() => saveSetCloud(set).catch(err => toast(cloudError(err))), 1500);
     }
   };
   const getCapo = () => (item ? item.capo : song.capo) || 0;
@@ -1011,34 +1194,35 @@ function viewSet(id) {
     title: st.name || 'Repertório', back: '#/sets', tab: 'sets',
     actions: `<button class="icon-btn" id="shareBtn" title="Compartilhar">📤</button>`,
   });
-  const canEdit = !st.remote || isLeader();
-  const ro = canEdit ? '' : 'readonly';
+  const canEdit = canEditSet(st); // líder, ou quem ministra este culto (só músicas e roteiro)
+  const canMeta = !st.remote || isLeader(); // nome, data e exclusão: só o líder
+  const ro = canMeta ? '' : 'readonly';
   view.innerHTML = `
     <div class="stack">
-      ${st.remote ? `<p class="muted small" style="margin:0" id="cloudLine">👥 ${isLeader() ? 'Compartilhado com a equipe · as mudanças são salvas sozinhas' : 'Repertório do ministério'}</p>`
+      ${st.remote ? `<p class="muted small" style="margin:0" id="cloudLine">${isLeader() ? '👥 Compartilhado com a equipe · as mudanças são salvas sozinhas' : canEdit ? '🎤 Você ministra este culto · as mudanças vão para a equipe' : '👥 Repertório do ministério'}</p>`
         : (isLeader() ? `<p class="muted small" style="margin:0">📱 Só neste aparelho · <button class="link-btn" id="shareSet">Enviar para a equipe</button></p>` : '')}
       <div class="grid2">
         <label class="field">Nome<input id="stName" value="${esc(st.name)}" ${ro}></label>
         <label class="field">Data<input id="stDate" type="date" value="${esc(st.date)}" ${ro}></label>
       </div>
-      ${canEdit || st.notes ? `<label class="field">Observações (escala, ensaio…)<textarea id="stNotes" rows="2" ${ro}>${esc(st.notes)}</textarea></label>` : ''}
+      ${canEdit || st.notes ? `<label class="field">${isSetMinister(st) ? 'Roteiro (ordem, falas, repetições…)' : 'Observações (escala, ensaio…)'}<textarea id="stNotes" rows="${isSetMinister(st) ? 3 : 2}" ${canEdit ? '' : 'readonly'}>${esc(st.notes)}</textarea></label>` : ''}
       <div class="row">
         <button class="btn primary" id="playBtn">▶ Abrir repertório</button>
         ${canEdit ? '<button class="btn" id="addBtn">+ Adicionar música</button>' : ''}
         <button class="btn" id="pdfBtn">📄 PDF</button>
       </div>
       <ul class="list" id="items"></ul>
-      ${canEdit ? '<div class="row"><span class="grow"></span><button class="btn danger sm" id="delSet">Excluir repertório</button></div>' : ''}
+      ${canMeta ? '<div class="row"><span class="grow"></span><button class="btn danger sm" id="delSet">Excluir repertório</button></div>' : ''}
     </div>`;
 
   // repertório do ministério: salva na nuvem um pouco depois da última mudança
   let cloudTimer = null;
   const pushCloud = () => {
-    if (!st.remote || !isLeader()) return;
+    if (!st.remote || !canEdit) return;
     clearTimeout(cloudTimer);
     $('#cloudLine') && ($('#cloudLine').textContent = '👥 Salvando…');
     cloudTimer = setTimeout(async () => {
-      try { await cloudSaveSet(st); $('#cloudLine') && ($('#cloudLine').textContent = '👥 Compartilhado com a equipe · salvo ✓'); }
+      try { await saveSetCloud(st); $('#cloudLine') && ($('#cloudLine').textContent = '👥 Compartilhado com a equipe · salvo ✓'); }
       catch (err) { toast(cloudError(err)); $('#cloudLine') && ($('#cloudLine').textContent = '⚠️ Não salvou na nuvem: ' + cloudError(err)); }
     }, 1200);
   };
@@ -1046,7 +1230,8 @@ function viewSet(id) {
     st.name = $('#stName').value.trim(); st.date = $('#stDate').value; st.notes = $('#stNotes')?.value || '';
     saveDB(); $('#title').textContent = st.name || 'Repertório'; pushCloud();
   };
-  if (canEdit) ['stName', 'stDate', 'stNotes'].forEach(i => { if ($('#' + i)) $('#' + i).oninput = persist; });
+  if (canMeta) ['stName', 'stDate'].forEach(i => { if ($('#' + i)) $('#' + i).oninput = persist; });
+  if (canEdit && $('#stNotes')) $('#stNotes').oninput = persist;
   $('#shareSet')?.addEventListener('click', e => busy(e.target, null, async () => {
     const saved = await cloudUploadSet(st);
     toast('Repertório enviado para a equipe');
@@ -1062,12 +1247,19 @@ function viewSet(id) {
       return `<li class="item" data-i="${i}">
         <span class="num">${i + 1}</span>
         <div class="info" data-open="${i}"><div class="t">${esc(s.title)}</div><div class="s">${esc(s.artist || '')}</div></div>
-        ${k ? `<span class="badge">${esc(k)}</span>` : ''}
+        ${k && canEdit ? `<select class="key-sel" data-key="${i}" aria-label="Tom">${Array.from({ length: 12 }, (_, j) => j - 6).map(j => `<option value="${j}" ${j === (it.tp || 0) ? 'selected' : ''}>${esc(transposeKey(s.key, j, useFlats(s, j)))}</option>`).join('')}</select>`
+          : k ? `<span class="badge">${esc(k)}</span>` : ''}
         ${canEdit ? `<button class="icon-btn" data-up="${i}" ${i === 0 ? 'disabled' : ''} aria-label="Subir">↑</button>
         <button class="icon-btn" data-down="${i}" ${i === st.items.length - 1 ? 'disabled' : ''} aria-label="Descer">↓</button>
         <button class="icon-btn" data-rm="${i}" aria-label="Remover">✕</button>` : ''}
       </li>`;
     }).join('') : '<li class="empty">Nenhuma música neste repertório.</li>';
+  };
+  $('#items').onchange = e => {
+    const sel = e.target.closest('[data-key]');
+    if (!sel) return;
+    st.items[sel.dataset.key].tp = Number(sel.value);
+    saveDB(); pushCloud();
   };
   $('#items').onclick = e => {
     const t = e.target.closest('[data-up],[data-down],[data-rm],[data-open]');
@@ -1083,10 +1275,11 @@ function viewSet(id) {
     if (!st.items.length) { toast('Adicione músicas primeiro'); return; }
     location.hash = `#/song/${st.items[0].songId}?set=${st.id}&i=0`;
   };
+  // quem ministra sem ser líder escolhe só entre as músicas do ministério (as do aparelho não sobem por ele)
   $('#addBtn')?.addEventListener('click', () => openPicker(song => {
     st.items.push({ songId: song.id, tp: song.tp || 0 });
     saveDB(); drawItems(); toast(`"${song.title}" adicionada`); pushCloud();
-  }));
+  }, { onlyRemote: st.remote && !isLeader() }));
   $('#pdfBtn').onclick = () => {
     if (!st.items.length) { toast('Adicione músicas primeiro'); return; }
     printSet(st);
@@ -1099,24 +1292,11 @@ function viewSet(id) {
     db.sets = db.sets.filter(x => x.id !== st.id); saveDB();
     location.hash = '#/sets';
   });
-  $('#shareBtn').onclick = async () => {
-    const lines = [`${st.name} — ${fmtDate(st.date)}`, ''];
-    st.items.forEach((it, i) => {
-      const s = getSong(it.songId);
-      const k = s.key ? ` (${transposeKey(s.key, it.tp || 0, useFlats(s, it.tp || 0))})` : '';
-      lines.push(`${i + 1}. ${s.title}${k}${s.artist ? ' — ' + s.artist : ''}`);
-    });
-    if (st.notes) lines.push('', st.notes);
-    const text = lines.join('\n');
-    try {
-      if (navigator.share) await navigator.share({ title: st.name, text });
-      else { await navigator.clipboard.writeText(text); toast('Lista copiada — cole no WhatsApp'); }
-    } catch (e) { /* cancelado */ }
-  };
+  $('#shareBtn').onclick = () => shareSet(st);
   drawItems();
 }
 
-function openPicker(onPick) {
+function openPicker(onPick, { onlyRemote = false } = {}) {
   const el = document.createElement('div');
   el.className = 'picker';
   el.innerHTML = `<div class="sheet">
@@ -1128,7 +1308,7 @@ function openPicker(onPick) {
   const input = $('input', el);
   const draw = () => {
     const q = norm(input.value.trim());
-    const songs = db.songs.slice().sort(byTitle).filter(s => !q || norm(s.title + ' ' + s.artist).includes(q));
+    const songs = db.songs.slice().sort(byTitle).filter(s => (!onlyRemote || s.remote) && (!q || norm(s.title + ' ' + s.artist).includes(q)));
     $('.list', el).innerHTML = songs.map(s => `<li class="item" data-id="${s.id}">
       <div class="info"><div class="t">${esc(s.title)}</div><div class="s">${esc(s.artist || '')}</div></div>
       ${s.key ? `<span class="badge">${esc(transposeKey(s.key, s.tp || 0, useFlats(s, s.tp || 0)))}</span>` : ''}</li>`).join('')
