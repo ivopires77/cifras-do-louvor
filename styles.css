@@ -330,7 +330,7 @@ body.stage #view { max-width: none; padding: 0 18px calc(40vh + env(safe-area-in
   padding: calc(8px + env(safe-area-inset-top)) 0 8px; background: #000; color: #9aa1b2; font-size: .95rem; border-bottom: 1px solid #1d2029; }
 .stage-head b { color: #eceef3; }
 .stage-song { color: #fff; line-height: 1.35; padding-top: 12px; -webkit-user-select: none; user-select: none; }
-.stage-next { margin-top: 28px; padding: 16px; border-radius: 12px; background: #14161c; color: #9aa1b2; text-align: center; font-size: 1.05rem; }
+.stage-next { margin-top: 28px; padding: 16px; border-radius: 12px; background: #15171c; color: #9aa1b2; text-align: center; font-size: 1.05rem; }
 .stage-next b { color: var(--accent); }
 .stage-bar { position: fixed; z-index: 5; left: 0; right: 0; top: 0; display: flex; gap: 8px; align-items: center;
   padding: calc(8px + env(safe-area-inset-top)) 12px 8px; background: rgba(20,22,28,.96); border-bottom: 1px solid #323746; }
@@ -368,3 +368,37 @@ body.stage #view { max-width: none; padding: 0 18px calc(40vh + env(safe-area-in
 .chip.away { border-style: dashed; opacity: .75; }
 .away-line { margin: 0 0 8px; color: var(--danger); }
 .icon-btn.on { border-color: var(--section); }
+
+/* ---------- paletas de cores (Ajustes → Cores) ---------- */
+[data-palette="azul"] {
+  --bg: #0e1522; --surface: #162033; --surface-2: #1f2b42; --border: #2b3b57;
+  --text: #e9eef7; --muted: #94a3bd;
+  --accent: #4da3ff; --accent-text: #03111f; --chord: #5cc8ff; --section: #ffc46b;
+}
+[data-palette="roxo"] {
+  --bg: #14101e; --surface: #1e182b; --surface-2: #29213a; --border: #3a3050;
+  --text: #efeaf7; --muted: #a59bb8;
+  --accent: #b38cff; --accent-text: #170c2b; --chord: #c8a8ff; --section: #7fe0c4;
+}
+[data-palette="verde"] {
+  --bg: #0f1713; --surface: #16211b; --surface-2: #1f2e25; --border: #2d4135;
+  --text: #e8f2ec; --muted: #93a99b;
+  --accent: #4fd18b; --accent-text: #04200f; --chord: #6ee3a0; --section: #ffd166;
+}
+[data-palette="vinho"] {
+  --bg: #191114; --surface: #24191d; --surface-2: #302127; --border: #452f37;
+  --text: #f5ebee; --muted: #b29ca4;
+  --accent: #ff7088; --accent-text: #2a0710; --chord: #ff93a5; --section: #8fd0ff;
+}
+/* âmbar = cores originais (as de :root) */
+[data-theme="light"][data-palette="azul"] { --bg: #f3f6fb; --surface: #fff; --surface-2: #e8eef7; --border: #d3dcea; --text: #121a2a; --muted: #5d6b82; --accent: #1f6fd1; --accent-text: #fff; --chord: #1760bd; --section: #b35c00; }
+[data-theme="light"][data-palette="roxo"] { --bg: #f6f3fb; --surface: #fff; --surface-2: #eee8f7; --border: #dcd3ea; --text: #1d1529; --muted: #6c6280; --accent: #7444d6; --accent-text: #fff; --chord: #6a35cf; --section: #0f8a6a; }
+[data-theme="light"][data-palette="verde"] { --bg: #f2f7f4; --surface: #fff; --surface-2: #e5efe9; --border: #cfe0d6; --text: #13201a; --muted: #5a6f63; --accent: #178a4c; --accent-text: #fff; --chord: #12804a; --section: #a86a00; }
+[data-theme="light"][data-palette="vinho"] { --bg: #faf3f5; --surface: #fff; --surface-2: #f3e7eb; --border: #e6d2d9; --text: #261318; --muted: #7a6168; --accent: #c2304d; --accent-text: #fff; --chord: #b52643; --section: #1d6fb8; }
+[data-theme="light"][data-palette="ambar"] { --bg: #f6f5f2; --surface: #ffffff; --surface-2: #efede8; --border: #dcd9d2; --text: #1c1d21; --muted: #6b6f7a; --accent: #c7700a; --accent-text: #ffffff; --chord: #c45a00; --section: #1d6fb8; }
+.swatches { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 6px; }
+.swatch { display: inline-flex; align-items: center; gap: 8px; padding: 8px 12px; border-radius: 999px; border: 1px solid var(--border); background: var(--surface-2); cursor: pointer; font-size: .9rem; color: var(--text); }
+.swatch.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+.sw-dot { width: 18px; height: 18px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px var(--surface); }
+.sw-dot[data-palette="ambar"] { --accent: #f5b942; --surface: #1d2029; }
+div.field { display: flex; flex-direction: column; gap: 4px; font-size: .85rem; color: var(--muted); }

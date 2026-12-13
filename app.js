@@ -299,7 +299,7 @@ const saveDB = () => localStorage.setItem(DB_KEY, JSON.stringify(db));
 saveDB();
 
 const prefs = Object.assign(
-  { fontSize: 18, theme: 'dark', accidentals: 'auto', showChords: true, simple: false, scrollSpeed: 3 },
+  { fontSize: 18, theme: 'dark', palette: 'azul', accidentals: 'auto', showChords: true, simple: false, scrollSpeed: 3 },
   (() => { try { return JSON.parse(localStorage.getItem(PREFS_KEY)) || {}; } catch (e) { return {}; } })()
 );
 const savePrefs = () => localStorage.setItem(PREFS_KEY, JSON.stringify(prefs));
@@ -318,10 +318,15 @@ function useFlats(song, semis) {
   return /\b[A-G]b/.test(song.content);
 }
 
+const PALETTES = [
+  ['azul', 'Azul noite'], ['roxo', 'Roxo'], ['verde', 'Verde'], ['vinho', 'Vinho'], ['ambar', 'Âmbar (antigo)'],
+];
 function applyTheme() {
-  document.documentElement.dataset.theme = prefs.theme;
-  document.documentElement.style.setProperty('--song-size', prefs.fontSize + 'px');
-  $('meta[name="theme-color"]').content = prefs.theme === 'light' ? '#f6f5f2' : '#14161c';
+  const root = document.documentElement;
+  root.dataset.theme = prefs.theme;
+  root.dataset.palette = prefs.palette || 'azul';
+  root.style.setProperty('--song-size', prefs.fontSize + 'px');
+  $('meta[name="theme-color"]').content = getComputedStyle(root).getPropertyValue('--bg').trim() || '#14161c';
 }
 
 // ============================================================ shell / navegação
@@ -2213,6 +2218,10 @@ function viewSettings() {
         <label class="field">Tema
           <select id="theme"><option value="dark">Escuro (palco)</option><option value="light">Claro</option></select>
         </label>
+        <div class="field">Cores
+          <div class="swatches" id="palettes">${PALETTES.map(([k, n]) => `<button class="swatch${(prefs.palette || 'azul') === k ? ' on' : ''}" data-pal="${k}">
+            <span class="sw-dot" data-palette="${k}"></span><span>${esc(n)}</span></button>`).join('')}</div>
+        </div>
         <label class="field">Sustenidos ou bemóis ao transpor
           <select id="acc"><option value="auto">Automático pelo tom</option><option value="sharp">Sempre sustenido (♯)</option><option value="flat">Sempre bemol (♭)</option></select>
         </label>
@@ -2285,6 +2294,12 @@ function viewSettings() {
   $('#theme').value = prefs.theme;
   $('#acc').value = prefs.accidentals;
   $('#theme').onchange = e => { prefs.theme = e.target.value; savePrefs(); applyTheme(); };
+  $('#palettes').onclick = e => {
+    const b = e.target.closest('[data-pal]');
+    if (!b) return;
+    prefs.palette = b.dataset.pal; savePrefs(); applyTheme();
+    $('#palettes').querySelectorAll('.swatch').forEach(x => x.classList.toggle('on', x === b));
+  };
   $('#acc').onchange = e => { prefs.accidentals = e.target.value; savePrefs(); };
   if ($('#exp')) $('#exp').onclick = () => {
     const blob = new Blob([JSON.stringify({ app: 'cifras-do-louvor', version: 1, exportedAt: new Date().toISOString(), ...db }, null, 2)], { type: 'application/json' });
