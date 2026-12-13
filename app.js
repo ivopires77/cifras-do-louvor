@@ -1062,6 +1062,7 @@ function viewSong(id, q) {
         ${song.artist ? `<span>${esc(song.artist)}</span>` : ''}
         <span id="keyInfo"></span>
         <span id="bpmInfo"></span>
+        ${listenLink(song) ? `<a class="listen" href="${esc(listenLink(song))}" target="_blank" rel="noopener">${listenIcon(listenLink(song))} Ouvir</a>` : ''}
       </div>
     </div>
     <div class="song" id="songBody"></div>`;
@@ -1331,6 +1332,24 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // ============================================================ editor
+// link para ouvir a música: de um vídeo dentro de uma playlist fica só o vídeo (abre a música, não a playlist inteira)
+function cleanListenLink(u) {
+  u = String(u || '').trim();
+  if (!u) return '';
+  if (!/^https?:\/\//i.test(u)) u = 'https://' + u;
+  try {
+    const url = new URL(u);
+    if (/(^|\.)youtube\.com$/.test(url.hostname) && url.pathname === '/watch' && url.searchParams.get('v')) {
+      return `https://${url.hostname}/watch?v=${url.searchParams.get('v')}`;
+    }
+    if (url.hostname === 'youtu.be') return `https://youtu.be${url.pathname}`;
+    url.searchParams.delete('si'); // código de rastreio do compartilhamento
+    return url.toString();
+  } catch (e) { return u; }
+}
+const listenLink = s => s.youtube || s.spotify || '';
+const listenIcon = u => (/spotify\./.test(u) ? '🟢' : '▶️');
+
 function viewEdit(id) {
   const existing = id ? getSong(id) : null;
   if (id && !existing) { location.hash = '#/songs'; return; }
@@ -1352,6 +1371,9 @@ function viewEdit(id) {
         <label class="field">BPM<input name="bpm" inputmode="numeric" value="${esc(s.bpm)}"></label>
         <label class="field">Tags<input name="tags" value="${esc(s.tags)}" placeholder="adoração, ceia…"></label>
       </div>
+      <label class="field">▶️ Link para ouvir (YouTube, YouTube Music ou Spotify)
+        <input name="link" type="url" inputmode="url" value="${esc(listenLink(s))}" placeholder="Cole o link da música (pode ser de dentro da playlist)">
+      </label>
       <div class="editor-grid">
         <div class="stack">
           <label class="field">Cifra (cole aqui)
@@ -1388,6 +1410,10 @@ function viewEdit(id) {
     const data = Object.fromEntries(new FormData(form));
     for (const k in data) data[k] = data[k].trim ? (k === 'content' ? cleanText(data[k]).replace(/\s+$/, '') : data[k].trim()) : data[k];
     if (!data.key) data.key = detectKey(data.content);
+    const link = cleanListenLink(data.link);
+    delete data.link;
+    data.youtube = /spotify\./.test(link) ? '' : link;
+    data.spotify = /spotify\./.test(link) ? link : '';
     submitBtn.disabled = true;
     try {
       if (existing) {
@@ -1494,6 +1520,7 @@ function viewSet(id) {
         <button class="btn" id="stageBtn">🎤 Palco</button>
         ${canEdit ? '<button class="btn" id="addBtn">+ Adicionar música</button>' : ''}
         <button class="btn" id="pdfBtn">📄 PDF</button>
+        ${st.youtube ? `<a class="btn" href="${esc(st.youtube)}" target="_blank" rel="noopener" style="text-decoration:none">▶️ Playlist</a>` : ''}
       </div>
       <ul class="list" id="items"></ul>
       ${st.remote && canEdit ? `<div class="ready-row">
@@ -1570,6 +1597,7 @@ function viewSet(id) {
       return `<li class="item" data-i="${i}">
         <span class="num">${i + 1}</span>
         <div class="info" data-open="${i}"><div class="t">${esc(s.title)}</div><div class="s">${esc(s.artist || '')}</div></div>
+        ${listenLink(s) ? `<a class="icon-btn" href="${esc(listenLink(s))}" target="_blank" rel="noopener" aria-label="Ouvir">${listenIcon(listenLink(s))}</a>` : ''}
         ${k && canEdit ? `<select class="key-sel" data-key="${i}" aria-label="Tom">${Array.from({ length: 12 }, (_, j) => j - 6).map(j => `<option value="${j}" ${j === (it.tp || 0) ? 'selected' : ''}>${esc(transposeKey(s.key, j, useFlats(s, j)))}</option>`).join('')}</select>`
           : k ? `<span class="badge">${esc(k)}</span>` : ''}
         ${canEdit ? `<button class="icon-btn" data-up="${i}" ${i === 0 ? 'disabled' : ''} aria-label="Subir">↑</button>

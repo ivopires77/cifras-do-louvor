@@ -340,3 +340,12 @@ body.stage #view { max-width: none; padding: 0 18px calc(40vh + env(safe-area-in
   background: #1d2029; border: 1px solid var(--accent); color: #eceef3; font-size: 1rem; box-shadow: 0 10px 30px rgba(0,0,0,.6); }
 .stage-tip p { margin: 8px 0; color: #c5cad6; line-height: 1.45; }
 .stage-tip .btn { width: 100%; margin-top: 6px; }
+.song-head .meta a.listen { color: var(--accent); font-weight: 600; text-decoration: none; }
+/* repertório editável no celular: nome da música inteiro na primeira linha, botões embaixo */
+@media (max-width: 560px) {
+  #items .item:has(.key-sel) { flex-wrap: wrap; row-gap: 8px; }
+  #items .item:has(.key-sel) .info { flex-basis: calc(100% - 2.4em); }
+  #items .item:has(.key-sel) .info .t, #items .item:has(.key-sel) .info .s { white-space: normal; }
+  #items .item:has(.key-sel) > :nth-child(3) { margin-left: 2em; }
+  #items .item:has(.key-sel) .key-sel { margin-right: auto; }
+}
