@@ -961,6 +961,18 @@ function viewStage(q) {
   };
   document.addEventListener('keydown', stageKey);
   draw();
+  // iPhone no Safari (fora da tela de início): as barras do Safari aparecem por cima; explica como abrir em tela cheia
+  if (isIOS() && !isInstalled() && !sessionStorage.getItem('cifras.iosTip')) {
+    sessionStorage.setItem('cifras.iosTip', '1');
+    const tip = document.createElement('div');
+    tip.className = 'stage-tip';
+    tip.innerHTML = `<b>Para o palco em tela cheia no iPhone</b>
+      <p>No Safari as barras do navegador ficam aparecendo. Adicione o app à tela de início e abra por lá:</p>
+      <p>1. Toque em <b>Compartilhar</b> (□↑) na barra do Safari<br>2. <b>Adicionar à Tela de Início</b><br>3. Abra o ícone <b>Cifras</b> que aparecer</p>
+      <button class="btn primary" data-tipok>Entendi</button>`;
+    view.appendChild(tip);
+    tip.addEventListener('click', e => { e.stopPropagation(); if (e.target.closest('[data-tipok]')) tip.remove(); });
+  }
   if (!localStorage.getItem('cifras.stageTip')) {
     localStorage.setItem('cifras.stageTip', '1');
     toast('Toque à direita para avançar, à esquerda para voltar e no meio para os controles');

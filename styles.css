@@ -336,3 +336,7 @@ body.stage #view { max-width: none; padding: 0 18px calc(40vh + env(safe-area-in
   padding: calc(8px + env(safe-area-inset-top)) 12px 8px; background: rgba(20,22,28,.96); border-bottom: 1px solid #323746; }
 .ready-row { display: flex; flex-direction: column; gap: 6px; }
 .ready-row .btn { width: 100%; }
+.stage-tip { position: fixed; z-index: 10; left: 12px; right: 12px; top: calc(60px + env(safe-area-inset-top)); padding: 16px; border-radius: 14px;
+  background: #1d2029; border: 1px solid var(--accent); color: #eceef3; font-size: 1rem; box-shadow: 0 10px 30px rgba(0,0,0,.6); }
+.stage-tip p { margin: 8px 0; color: #c5cad6; line-height: 1.45; }
+.stage-tip .btn { width: 100%; margin-top: 6px; }
