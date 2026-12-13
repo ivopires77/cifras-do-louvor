@@ -332,9 +332,9 @@ async function syncSets() {
   saveDB();
 }
 
-// horário do culto: mantém a hora já marcada; se não houver, 19:00
+// horário do culto: mantém a hora já marcada; se não houver, 19:30
 function setStartsAt(st) {
-  const time = st.startsAt ? new Date(st.startsAt).toTimeString().slice(0, 5) : '19:00';
+  const time = st.startsAt ? new Date(st.startsAt).toTimeString().slice(0, 5) : '19:30';
   const d = st.date || localDate();
   return new Date(`${d}T${time}:00`).toISOString();
 }
@@ -446,4 +446,47 @@ async function cloudPushTest() {
 async function cloudSetEventTimes(id, rehearsal, arrival) {
   const { error } = await cloud.sb.rpc('set_event_times', { p_event: id, p_rehearsal: rehearsal, p_arrival: arrival });
   if (error) throw error;
+}
+
+// ---------------------------------------------------------------- escala (líder)
+// linhas da escala do culto: [{ id, roster_id, user_id, function, status }]
+async function cloudTeamRows(eventId) {
+  const { data, error } = await cloud.sb.from('event_team').select('id, roster_id, user_id, function, status').eq('event_id', eventId);
+  if (error) throw error;
+  return data;
+}
+// grava a escala: picks = [{ roster_id, user_id, function }]; mantém a resposta de quem continua.
+// devolve os user_id de quem entrou na escala agora (para avisar)
+async function cloudSaveTeam(eventId, picks) {
+  const cur = await cloudTeamRows(eventId);
+  const key = r => `${r.roster_id || r.user_id}|${r.function}`;
+  const want = new Set(picks.map(key));
+  const gone = cur.filter(r => !want.has(key(r)));
+  const have = new Set(cur.map(key));
+  const add = picks.filter(p => !have.has(key(p)));
+  if (gone.length) {
+    const { error } = await cloud.sb.from('event_team').delete().in('id', gone.map(r => r.id));
+    if (error) throw error;
+  }
+  if (add.length) {
+    // quem já respondeu por outra função neste culto fica com a mesma resposta
+    const statusOf = who => (cur.find(r => (r.roster_id || r.user_id) === who && !gone.includes(r)) || {}).status || 'pending';
+    const { error } = await cloud.sb.from('event_team').insert(add.map(p => ({
+      event_id: eventId, roster_id: p.roster_id, user_id: p.user_id || null, function: p.function, status: statusOf(p.roster_id || p.user_id),
+    })));
+    if (error) throw error;
+  }
+  const before = new Set(cur.filter(r => !gone.includes(r)).map(r => r.user_id).filter(Boolean));
+  return [...new Set(add.map(p => p.user_id).filter(u => u && !before.has(u)))];
+}
+async function cloudSetEventInfo(eventId, patch) {
+  const { data, error } = await cloud.sb.from('events').update(patch).eq('id', eventId).select().single();
+  if (error) throw error;
+  return data;
+}
+async function cloudNotifyScaled(eventId, userIds) {
+  if (!userIds.length) return null;
+  const { data, error } = await cloud.sb.functions.invoke('reminders', { body: { action: 'scaled', event_id: eventId, user_ids: userIds } });
+  if (error) throw error;
+  return data;
 }

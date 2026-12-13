@@ -313,3 +313,24 @@ body.song-mode .toast { bottom: calc(150px + env(safe-area-inset-bottom)); }
 .prep .p-step.done .p-ck { background: #2fbf71; border-color: #2fbf71; color: #fff; }
 .prep .p-step.done b { color: var(--muted); font-weight: 500; }
 .scroll-btn { min-width: 5.6em; }
+.team-pick { overflow: auto; max-height: 60vh; margin-bottom: 10px; }
+.tp-fn { padding: 8px 0; border-bottom: 1px solid var(--border); }
+.tp-fn:last-child { border-bottom: none; }
+.tp-h { font-weight: 600; margin-bottom: 6px; }
+.chip.check.on { border-color: var(--accent); background: var(--accent); color: var(--accent-text); }
+.chip.check.on .muted { color: inherit; opacity: .7; }
+#teamCard .btn.sm { margin-left: 6px; }
+
+/* ---------- modo palco ---------- */
+html:has(body.stage), body.stage { background: #000; }
+body.stage { padding-bottom: 0; }
+body.stage .topbar, body.stage .tabbar { display: none !important; }
+body.stage #view { max-width: none; padding: 0 18px calc(40vh + env(safe-area-inset-bottom)); }
+.stage-head { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 10px; justify-content: space-between;
+  padding: calc(8px + env(safe-area-inset-top)) 0 8px; background: #000; color: #9aa1b2; font-size: .95rem; border-bottom: 1px solid #1d2029; }
+.stage-head b { color: #eceef3; }
+.stage-song { color: #fff; line-height: 1.35; padding-top: 12px; -webkit-user-select: none; user-select: none; }
+.stage-next { margin-top: 28px; padding: 16px; border-radius: 12px; background: #14161c; color: #9aa1b2; text-align: center; font-size: 1.05rem; }
+.stage-next b { color: var(--accent); }
+.stage-bar { position: fixed; z-index: 5; left: 0; right: 0; top: 0; display: flex; gap: 8px; align-items: center;
+  padding: calc(8px + env(safe-area-inset-top)) 12px 8px; background: rgba(20,22,28,.96); border-bottom: 1px solid #323746; }

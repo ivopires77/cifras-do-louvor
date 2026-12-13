@@ -2,6 +2,7 @@
 //  - agendamento diário (cabeçalho x-cron-secret): avisa quem ministra um culto que acontece em 7 dias ou menos,
 //    uma vez por culto, com a lista do que preparar
 //  - { action: 'test' } com a sessão da pessoa: manda um aviso de teste para os aparelhos dela
+//  - { action: 'scaled', event_id, user_ids } com a sessão de um líder: avisa quem acabou de ser escalado
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import webpush from 'npm:web-push@3.6.7';
 
@@ -51,6 +52,32 @@ Deno.serve(async (req) => {
     if (!u?.user) return reply(401, { error: 'Entre na sua conta de novo.' });
     const r = await sendTo(u.user.id, { title: '🔔 Avisos ligados', body: 'É assim que o app vai te avisar das suas escalas.', url: './#/' });
     return reply(200, r);
+  }
+
+  // o líder escalou pessoas: avisa cada uma
+  if (body.action === 'scaled') {
+    const token = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
+    const { data: u } = await admin.auth.getUser(token);
+    if (!u?.user) return reply(401, { error: 'Entre na sua conta de novo.' });
+    const { data: ev } = await admin.from('events').select('id, ministry_id, starts_at, published').eq('id', body.event_id).maybeSingle();
+    if (!ev) return reply(404, { error: 'Culto não encontrado.' });
+    const { data: lead } = await admin.from('members').select('user_id').eq('ministry_id', ev.ministry_id)
+      .eq('user_id', u.user.id).eq('role', 'leader').eq('active', true).maybeSingle();
+    if (!lead) return reply(403, { error: 'Só líderes podem avisar a escala.' });
+    if (ev.published === false) return reply(200, { sent: [] });
+    const ids: string[] = Array.isArray(body.user_ids) ? body.user_ids.slice(0, 50) : [];
+    const { data: rows } = await admin.from('event_team').select('user_id, function').eq('event_id', ev.id).in('user_id', ids.length ? ids : ['00000000-0000-0000-0000-000000000000']);
+    const byUser = new Map<string, string[]>();
+    for (const r of rows || []) byUser.set(r.user_id, [...(byUser.get(r.user_id) || []), r.function]);
+    const sent: unknown[] = [];
+    for (const [uid, fns] of byUser) {
+      sent.push(await sendTo(uid, {
+        title: `📅 Você foi escalado: ${day(ev.starts_at)} às ${time(ev.starts_at)}`,
+        body: `${fns.join(' · ')}. Abra o app para confirmar.`,
+        url: './#/',
+      }));
+    }
+    return reply(200, { sent });
   }
 
   if (req.headers.get('x-cron-secret') !== cfg.cron_secret) return reply(401, { error: 'não autorizado' });

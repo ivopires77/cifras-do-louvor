@@ -353,6 +353,7 @@ function route() {
   $('.controls')?.remove();
   $('.fab')?.remove();
   $('.picker')?.remove();
+  leaveStage();
   const h = location.hash.slice(1) || '/';
   const [path, qs] = h.split('?');
   const q = new URLSearchParams(qs || '');
@@ -365,6 +366,7 @@ function route() {
     case undefined: return profile() === 'Ministrante' ? viewMinister() : viewHome();
     case 'songs': return viewSongs();
     case 'song': return viewSong(p1, q);
+    case 'palco': return viewStage(q);
     case 'edit': return viewEdit(p1);
     case 'new': return viewEdit(null);
     case 'sets': return viewSets();
@@ -559,7 +561,7 @@ function drawMinister() {
       ${st.notes ? `<div class="m-notes"><div class="muted small">📝 Roteiro</div><div>${esc(st.notes).replace(/\n/g, '<br>')}</div></div>` : ''}
       <div class="row" style="margin-top:12px">
         <a class="btn ${items.length ? '' : 'primary'} grow" href="#/set/${st.id}">✏️ ${items.length ? 'Editar repertório' : 'Montar repertório'}</a>
-        ${items.length ? '<button class="btn primary grow" id="minPlay">▶ Ministrar</button>' : ''}
+        ${items.length ? `<a class="btn primary grow" href="#/palco?set=${st.id}&i=${st.items.indexOf(items[0])}">🎤 Palco</a>` : ''}
       </div>
       ${items.length ? `<div class="row" style="margin-top:8px">
         <button class="btn grow" id="minShare">📤 Enviar lista</button>
@@ -575,7 +577,6 @@ function drawMinister() {
     const li = e.target.closest('[data-open]');
     if (li) location.hash = `#/song/${st.items[li.dataset.open].songId}?set=${st.id}&i=${li.dataset.open}`;
   });
-  $('#minPlay')?.addEventListener('click', () => { location.hash = `#/song/${items[0].songId}?set=${st.id}&i=${st.items.indexOf(items[0])}`; });
   $('#minShare')?.addEventListener('click', () => shareAndMark(st));
   drawPrep(st, items, null);
   $('#prep').onclick = e => {
@@ -630,16 +631,19 @@ function drawPrep(st, items, team) {
 }
 
 // ensaio (dia e hora) e chegada (hora, no dia do culto)
-function openTimes(st) {
+function openTimes(st, after = drawMinister) {
+  const lead = isLeader();
   const el = document.createElement('div');
   el.className = 'picker';
   const pad = n => String(n).padStart(2, '0');
   const dtLocal = iso => { const d = new Date(iso); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`; };
   const hm = iso => { const d = new Date(iso); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
   el.innerHTML = `<div class="sheet stack">
-    <div class="row"><strong class="grow">Ensaio e chegada</strong><button class="icon-btn" data-close aria-label="Fechar">✕</button></div>
+    <div class="row"><strong class="grow">${lead ? 'Horários do culto' : 'Ensaio e chegada'}</strong><button class="icon-btn" data-close aria-label="Fechar">✕</button></div>
+    ${lead ? `<label class="field">⛪ Início do culto (${esc(fmtShort(st.date + 'T12:00:00'))})<input type="time" id="tStart" value="${st.startsAt ? hm(st.startsAt) : '19:30'}"></label>` : ''}
     <label class="field">🎤 Ensaio (dia e hora)<input type="datetime-local" id="tReh" value="${st.rehearsalAt ? dtLocal(st.rehearsalAt) : ''}"></label>
     <label class="field">🕐 Chegada na igreja (${esc(fmtShort(st.startsAt || st.date + 'T12:00:00'))})<input type="time" id="tArr" value="${st.arrivalAt ? hm(st.arrivalAt) : ''}"></label>
+    ${lead ? `<label class="field">▶️ Playlist (YouTube / YouTube Music)<input type="url" id="tYt" placeholder="https://…" value="${esc(st.youtube || '')}"></label>` : ''}
     <p class="muted small" style="margin:0">A equipe vê os horários no Início.</p>
     <p class="msg" id="tMsg"></p>
     <button class="btn primary" id="tSave">Salvar</button>
@@ -649,11 +653,73 @@ function openTimes(st) {
   $('#tSave', el).onclick = e => busy(e.target, $('#tMsg', el), async () => {
     const reh = $('#tReh', el).value ? new Date($('#tReh', el).value).toISOString() : null;
     const arr = $('#tArr', el).value ? new Date(`${st.date}T${$('#tArr', el).value}:00`).toISOString() : null;
-    await cloudSetEventTimes(st.id, reh, arr);
+    if (lead) {
+      const start = new Date(`${st.date}T${$('#tStart', el).value || '19:30'}:00`).toISOString();
+      const yt = $('#tYt', el).value.trim() || null;
+      await cloudSetEventInfo(st.id, { starts_at: start, rehearsal_at: reh, arrival_at: arr, youtube_playlist: yt });
+      st.startsAt = start; st.youtube = yt;
+    } else {
+      await cloudSetEventTimes(st.id, reh, arr);
+    }
     st.rehearsalAt = reh; st.arrivalAt = arr; saveDB();
     localStorage.removeItem('cifras.next'); // o cartão da escala busca de novo
     el.remove(); toast('Horários salvos para a equipe');
-    drawMinister();
+    after();
+  });
+}
+
+// ---------------------------------------------------------------- escala do culto (líder)
+async function openTeam(st, after) {
+  const el = document.createElement('div');
+  el.className = 'picker';
+  el.innerHTML = '<div class="sheet"><p class="muted">Carregando equipe…</p></div>';
+  document.body.appendChild(el);
+  el.onclick = e => { if (e.target === el || e.target.closest('[data-close]')) el.remove(); };
+  let roster, rows;
+  try { [roster, rows] = await Promise.all([cloudRoster(), cloudTeamRows(st.id)]); }
+  catch (err) { el.remove(); toast(cloudError(err)); return; }
+  // escolhido[função] = Set(roster_id)
+  const picked = Object.fromEntries(FUNCTIONS.map(f => [f, new Set()]));
+  const extra = rows.filter(r => !r.roster_id); // escalados sem nome na lista (raro): mantidos como estão
+  rows.filter(r => r.roster_id).forEach(r => { (picked[r.function] ||= new Set()).add(r.roster_id); });
+  const status = Object.fromEntries(rows.map(r => [r.roster_id || r.user_id, r.status]));
+  const mark = id => ({ confirmed: ' ✓', declined: ' ✕' }[status[id]] || '');
+  const draw = () => {
+    const total = new Set(Object.values(picked).flatMap(x => [...x])).size;
+    $('.sheet', el).innerHTML = `
+      <div class="row"><strong class="grow">Escala · ${esc(fmtShort(st.startsAt || st.date + 'T12:00:00'))}</strong><button class="icon-btn" data-close aria-label="Fechar">✕</button></div>
+      <p class="muted small" style="margin:4px 0 8px">Toque nos nomes para escalar. ${total} pessoa(s) escalada(s).</p>
+      <div class="team-pick">${Object.keys(picked).map(f => {
+        const people = roster.filter(r => (r.functions || []).includes(f) || picked[f].has(r.id));
+        if (!people.length) return '';
+        return `<div class="tp-fn"><div class="tp-h">${pIcon(f)} ${esc(f)}${picked[f].size ? ` <span class="muted small">· ${picked[f].size}</span>` : ''}</div>
+          <div class="chips">${people.map(r => `<button class="chip check${picked[f].has(r.id) ? ' on' : ''}" data-f="${esc(f)}" data-r="${r.id}">${esc(r.name)}${picked[f].has(r.id) ? mark(r.id) : ''}${r.user_id ? '' : ' <span class="muted small">(sem app)</span>'}</button>`).join('')}</div></div>`;
+      }).join('')}</div>
+      <p class="msg" id="tmMsg"></p>
+      <button class="btn primary" id="tmSave" style="width:100%">Salvar escala e avisar</button>`;
+  };
+  draw();
+  $('.sheet', el).addEventListener('click', e => {
+    const b = e.target.closest('[data-r]');
+    if (b) {
+      const set = picked[b.dataset.f];
+      set.has(b.dataset.r) ? set.delete(b.dataset.r) : set.add(b.dataset.r);
+      const y = $('.team-pick', el).scrollTop; draw(); $('.team-pick', el).scrollTop = y;
+      return;
+    }
+    if (e.target.id === 'tmSave') busy(e.target, $('#tmMsg', el), async () => {
+      const byId = Object.fromEntries(roster.map(r => [r.id, r]));
+      const picks = Object.entries(picked).flatMap(([f, ids]) => [...ids].map(id => ({ roster_id: id, user_id: byId[id]?.user_id || null, function: f })))
+        .concat(extra.map(r => ({ roster_id: null, user_id: r.user_id, function: r.function })));
+      const added = await cloudSaveTeam(st.id, picks);
+      let warned = 0;
+      try { const r = await cloudNotifyScaled(st.id, added); warned = (r?.sent || []).filter(x => x.ok).length; } catch (err) { /* aviso é extra */ }
+      localStorage.removeItem('cifras.next');
+      await syncSets().catch(() => {}); // atualiza quem ministra (mine)
+      el.remove();
+      toast(added.length ? `Escala salva · ${warned} de ${added.length} avisado(s) no celular` : 'Escala salva');
+      after && after();
+    });
   });
 }
 
@@ -795,6 +861,99 @@ async function drawNext() {
   }
 }
 
+// ============================================================ modo palco
+// tela cheia só com a música: toque na direita/esquerda (ou pedal Bluetooth) avança/volta;
+// no meio mostra os controles. No repertório, ao chegar no fim da música passa para a próxima.
+let stageKey = null;
+function leaveStage() {
+  if (!document.body.classList.contains('stage')) return;
+  document.body.classList.remove('stage');
+  if (stageKey) document.removeEventListener('keydown', stageKey);
+  stageKey = null;
+  if (document.fullscreenElement) document.exitFullscreen?.().catch(() => {});
+}
+
+function viewStage(q) {
+  const set = q.get('set') ? getSet(q.get('set')) : null;
+  const list = set ? set.items.filter(it => getSong(it.songId)) : (getSong(q.get('song')) ? [{ songId: q.get('song') }] : []);
+  if (!list.length) { location.hash = set ? `#/set/${set.id}` : '#/songs'; return; }
+  let pos = Math.min(Math.max(0, Number(q.get('i') || 0)), list.length - 1);
+  if (set) pos = Math.max(0, list.indexOf(set.items[pos]));
+  const back = set ? `#/set/${set.id}` : `#/song/${list[0].songId}`;
+  setShell({ title: 'Palco', back, songMode: true });
+  document.body.classList.add('stage');
+  if (prefs.stageSize == null) prefs.stageSize = window.innerWidth < 500 ? 22 : 30;
+  requestWakeLock();
+  document.documentElement.requestFullscreen?.().catch(() => {}); // Android/computador; no iPhone o Safari não deixa
+
+  view.innerHTML = `
+    <div class="stage-bar" id="stageBar" hidden>
+      <a class="icon-btn" href="${back}" aria-label="Sair do palco">✕</a>
+      <span class="grow"></span>
+      <button class="icon-btn" data-st="smaller">A−</button>
+      <button class="icon-btn" data-st="bigger">A+</button>
+      <button class="icon-btn" data-st="chords" id="stChords">🎸</button>
+    </div>
+    <div class="stage-head" id="stageHead"></div>
+    <div class="song stage-song" id="stageSong"></div>
+    <div class="stage-next" id="stageNext"></div>`;
+
+  const draw = () => {
+    const it = list[pos];
+    const song = getSong(it.songId);
+    const semis = it.tp ?? song.tp ?? 0;
+    const capo = (it.capo ?? song.capo) || 0;
+    const k = song.key ? transposeKey(song.key, semis, useFlats(song, semis)) : '';
+    $('#stageHead').innerHTML = `<span>${list.length > 1 ? `${pos + 1}/${list.length} · ` : ''}<b>${esc(song.title)}</b></span>${k ? `<span class="badge">${esc(k)}${capo ? ` · capo ${capo}` : ''}</span>` : ''}`;
+    const stSong = $('#stageSong');
+    stSong.style.fontSize = prefs.stageSize + 'px';
+    stSong.innerHTML = renderSong(song.content, semis - capo, useFlats(song, semis - capo), prefs.showChords);
+    const nx = list[pos + 1] && getSong(list[pos + 1].songId);
+    $('#stageNext').innerHTML = nx ? `Próxima: <b>${esc(nx.title)}</b> ›` : (list.length > 1 ? 'Fim do repertório 🙏' : '');
+    $('#stChords').classList.toggle('on', prefs.showChords);
+    window.scrollTo(0, 0);
+  };
+  const atEnd = () => window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 4;
+  const page = () => Math.round(window.innerHeight * 0.75);
+  const forward = () => {
+    if (!atEnd()) window.scrollBy({ top: page(), behavior: 'smooth' });
+    else if (pos < list.length - 1) { pos++; draw(); }
+  };
+  const backward = () => {
+    if (window.scrollY > 4) window.scrollBy({ top: -page(), behavior: 'smooth' });
+    else if (pos > 0) { pos--; draw(); }
+  };
+
+  view.onclick = e => {
+    const b = e.target.closest('[data-st]');
+    if (b) {
+      if (b.dataset.st === 'smaller') prefs.stageSize = Math.max(16, prefs.stageSize - 2);
+      if (b.dataset.st === 'bigger') prefs.stageSize = Math.min(56, prefs.stageSize + 2);
+      if (b.dataset.st === 'chords') prefs.showChords = !prefs.showChords;
+      savePrefs(); const y = window.scrollY; draw(); window.scrollTo(0, y);
+      return;
+    }
+    if (e.target.closest('#stageBar a')) return;
+    if (e.target.closest('#stageNext')) { forward(); return; }
+    const x = e.clientX / window.innerWidth;
+    if (x > 0.65) forward();
+    else if (x < 0.35) backward();
+    else $('#stageBar').hidden = !$('#stageBar').hidden;
+  };
+  // pedal Bluetooth funciona como teclado (setas, Page Up/Down ou espaço)
+  stageKey = e => {
+    if (['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter'].includes(e.key)) { e.preventDefault(); forward(); }
+    else if (['ArrowLeft', 'ArrowUp', 'PageUp'].includes(e.key)) { e.preventDefault(); backward(); }
+    else if (e.key === 'Escape') location.hash = back;
+  };
+  document.addEventListener('keydown', stageKey);
+  draw();
+  if (!localStorage.getItem('cifras.stageTip')) {
+    localStorage.setItem('cifras.stageTip', '1');
+    toast('Toque à direita para avançar, à esquerda para voltar e no meio para os controles');
+  }
+}
+
 // ============================================================ lista de músicas
 function viewSongs() {
   setShell({ title: 'Músicas', tab: 'songs' });
@@ -865,7 +1024,8 @@ function viewSong(id, q) {
 
   setShell({
     title: song.title, back, songMode: true,
-    actions: `<button class="icon-btn" id="printBtn" title="Salvar PDF / imprimir">📄</button>
+    actions: `<a class="icon-btn" href="#/palco?${set ? `set=${set.id}&i=${pos}` : `song=${song.id}`}" title="Modo palco">🎤</a>
+      <button class="icon-btn" id="printBtn" title="Salvar PDF / imprimir">📄</button>
       ${canEditSong(song) ? `<a class="icon-btn" href="#/edit/${song.id}" title="Editar">✏️</a>` : ''}`,
   });
   $('#printBtn').onclick = () => printHTML(songPrintHTML(song, getSemis(), prefs.showChords, '', getCapo()));
@@ -1306,10 +1466,17 @@ function viewSet(id) {
       ${canEdit || st.notes ? `<label class="field">${isSetMinister(st) ? 'Roteiro (ordem, falas, repetições…)' : 'Observações (escala, ensaio…)'}<textarea id="stNotes" rows="${isSetMinister(st) ? 3 : 2}" ${canEdit ? '' : 'readonly'}>${esc(st.notes)}</textarea></label>` : ''}
       <div class="row">
         <button class="btn primary" id="playBtn">▶ Abrir repertório</button>
+        <button class="btn" id="stageBtn">🎤 Palco</button>
         ${canEdit ? '<button class="btn" id="addBtn">+ Adicionar música</button>' : ''}
         <button class="btn" id="pdfBtn">📄 PDF</button>
       </div>
       <ul class="list" id="items"></ul>
+      ${st.remote ? `<div class="card" id="teamCard">
+        <div class="row"><h2 class="grow" style="margin:0">🎶 Escala</h2>
+          ${isLeader() ? '<button class="btn sm" id="timesBtn">🕐 Horários</button><button class="btn sm primary" id="teamBtn">✏️ Escala</button>' : ''}</div>
+        <div class="n-times" id="setTimes"></div>
+        <div class="team" id="setTeam"><p class="muted small" style="margin:8px 0 0">Carregando…</p></div>
+      </div>` : ''}
       ${canMeta ? '<div class="row"><span class="grow"></span><button class="btn danger sm" id="delSet">Excluir repertório</button></div>' : ''}
     </div>`;
 
@@ -1336,6 +1503,28 @@ function viewSet(id) {
     location.hash = `#/set/${saved.id}`;
     if (saved.id === st.id) route();
   }));
+
+  const drawTeam = () => {
+    if (!st.remote || !$('#setTeam')) return;
+    $('#setTimes').innerHTML = [
+      st.startsAt ? `<span>⛪ Culto <b>${fmtTime(st.startsAt)}</b></span>` : '',
+      st.arrivalAt ? `<span>🕐 Chegada <b>${fmtTime(st.arrivalAt)}</b></span>` : '',
+      st.rehearsalAt ? `<span>🎤 Ensaio <b>${esc(fmtShort(st.rehearsalAt))} ${fmtTime(st.rehearsalAt)}</b></span>` : '',
+    ].join('');
+    cloudEventTeam(st.id).then(team => {
+      const el = $('#setTeam');
+      if (!el) return;
+      const ok = team.filter(p => p.status === 'confirmed').length;
+      el.innerHTML = team.length ? `<div class="muted small" style="margin:10px 0 4px">${ok} de ${team.length} confirmaram</div>
+        ${team.map(p => `<div class="t-row${p.me ? ' me' : ''}">
+          <span class="t-st ${p.status}">${p.status === 'confirmed' ? '✓' : p.status === 'declined' ? '✕' : '•'}</span>
+          <b>${esc(p.name)}</b><span class="muted small">${esc(p.functions.join(' · '))}</span></div>`).join('')}`
+        : `<p class="muted small" style="margin:8px 0 0">Ninguém escalado ainda.${isLeader() ? ' Toque em ✏️ Escala.' : ''}</p>`;
+    }).catch(() => { const el = $('#setTeam'); if (el) el.innerHTML = '<p class="muted small" style="margin:8px 0 0">Sem conexão para ver a escala.</p>'; });
+  };
+  $('#teamBtn')?.addEventListener('click', () => openTeam(st, drawTeam));
+  $('#timesBtn')?.addEventListener('click', () => openTimes(st, drawTeam));
+  drawTeam();
 
   const drawItems = () => {
     st.items = st.items.filter(it => getSong(it.songId));
@@ -1368,6 +1557,10 @@ function viewSet(id) {
     if (d.down !== undefined) { const i = +d.down; [st.items[i + 1], st.items[i]] = [st.items[i], st.items[i + 1]]; }
     if (d.rm !== undefined) st.items.splice(+d.rm, 1);
     saveDB(); drawItems(); pushCloud();
+  };
+  $('#stageBtn').onclick = () => {
+    if (!st.items.length) { toast('Adicione músicas primeiro'); return; }
+    location.hash = `#/palco?set=${st.id}&i=0`;
   };
   $('#playBtn').onclick = () => {
     if (!st.items.length) { toast('Adicione músicas primeiro'); return; }
