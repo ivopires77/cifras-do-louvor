@@ -108,7 +108,7 @@ function transposeLine(line, semis, flats) {
 }
 
 function detectKey(text) {
-  for (const raw of String(text).split('\n')) {
+  for (const raw of cleanText(text).split('\n')) {
     const line = raw.replace(/\t/g, '    ');
     const inl = line.match(/\[([^\]\s]+)\]/);
     if (inl && isChordToken(inl[1])) return stripParens(inl[1]).replace(/[0-9(].*$/, '').replace(/(maj|sus|add|dim|aug|M|º|°|\+|-).*$/, '').split('/')[0];
@@ -199,9 +199,12 @@ function pairHTML(chordLine, lyric) {
 
 const lyricHTML = l => `<div class="ln">${esc(l)}</div>`;
 
+// texto colado de sites vem com caracteres invisíveis (espaço de largura zero) e espaço "não separável":
+// sem limpar, "​Am  F7M" não é reconhecida como linha de acordes
+const cleanText = t => String(t || '').replace(/\r/g, '').replace(/[\u200B-\u200D\u2060\uFEFF\u00AD]/g, '').replace(/[\u00A0\u2007\u202F]/g, ' ');
 function renderSong(text, semis, flats, showChords, simple = prefs.simple) {
   simpleChords = !!simple;
-  const lines = String(text || '').replace(/\r/g, '').replace(/\t/g, '    ').split('\n');
+  const lines = cleanText(text).replace(/\t/g, '    ').split('\n');
   const out = [];
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
@@ -1197,7 +1200,7 @@ function viewEdit(id) {
   form.onsubmit = async e => {
     e.preventDefault();
     const data = Object.fromEntries(new FormData(form));
-    for (const k in data) data[k] = data[k].trim ? (k === 'content' ? data[k].replace(/\s+$/, '') : data[k].trim()) : data[k];
+    for (const k in data) data[k] = data[k].trim ? (k === 'content' ? cleanText(data[k]).replace(/\s+$/, '') : data[k].trim()) : data[k];
     if (!data.key) data.key = detectKey(data.content);
     submitBtn.disabled = true;
     try {
