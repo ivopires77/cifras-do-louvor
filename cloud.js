@@ -304,6 +304,7 @@ const eventToSet = (ev, rows, local, mine) => {
     name: ev.title, date: localDate(new Date(ev.starts_at)), notes: ev.notes || '',
     startsAt: ev.starts_at, published: ev.published,
     arrivalAt: ev.arrival_at, rehearsalAt: ev.rehearsal_at, youtube: ev.youtube_playlist, spotify: ev.spotify_playlist,
+    readyAt: ev.songs_ready_at || null,
     items: rows.sort((a, b) => a.position - b.position).map((r, i) => ({
       songId: r.song_id, tp: r.transpose,
       capo: (oldItems.find(o => o.rowId === r.id) || oldItems[i] || {}).capo || 0, // capo é pessoal
@@ -488,5 +489,16 @@ async function cloudNotifyScaled(eventId, userIds) {
   if (!userIds.length) return null;
   const { data, error } = await cloud.sb.functions.invoke('reminders', { body: { action: 'scaled', event_id: eventId, user_ids: userIds } });
   if (error) throw error;
+  return data;
+}
+
+// repertório pronto: avisa a equipe escalada (líder ou quem ministra)
+async function cloudNotifyReady(eventId) {
+  const { data, error } = await cloud.sb.functions.invoke('reminders', { body: { action: 'ready', event_id: eventId } });
+  if (error) {
+    let msg = '';
+    try { msg = (await error.context.json()).error; } catch (e) { /* sem corpo */ }
+    throw msg ? Object.assign(new Error(msg), { friendly: true }) : error;
+  }
   return data;
 }

@@ -585,7 +585,7 @@ function drawMinister() {
     const act = b.dataset.do;
     if (act === 'songs') location.hash = `#/set/${st.id}`;
     if (act === 'times') openTimes(st);
-    if (act === 'share') shareAndMark(st);
+    if (act === 'ready') notifyReady(st, b).then(() => drawMinister());
   };
   drawPushCard(box);
   cloudEventTeam(st.id).then(team => {
@@ -599,6 +599,19 @@ function drawMinister() {
         <span class="t-st ${p.status}">${p.status === 'confirmed' ? '✓' : p.status === 'declined' ? '✕' : '•'}</span>
         <b>${esc(p.name)}</b><span class="muted small">${esc(p.functions.join(' · '))}</span></div>`).join('')}`;
   }).catch(() => { const el = $('#minTeam'); if (el) el.innerHTML = ''; });
+}
+
+// ---------------------------------------------------------------- aviso "repertório pronto"
+const readyLabel = st => st.readyAt ? `avisada ${fmtShort(st.readyAt)} às ${fmtTime(st.readyAt)}` : '';
+async function notifyReady(st, btn, before) {
+  if (!st.items.length) { toast('Adicione músicas primeiro'); return; }
+  if (st.readyAt && !confirm('A equipe já foi avisada. Avisar de novo (por exemplo, porque o repertório mudou)?')) return;
+  await busy(btn, null, async () => {
+    if (before) await before(); // grava o que ainda não foi salvo antes de avisar
+    const r = await cloudNotifyReady(st.id);
+    st.readyAt = new Date().toISOString(); saveDB();
+    toast(r.people ? `Equipe avisada: ${r.delivered} de ${r.people} receberam no celular` : 'Ninguém da equipe para avisar ainda — monte a escala');
+  });
 }
 
 // ---------------------------------------------------------------- preparação do culto (checklist de quem ministra)
@@ -618,7 +631,7 @@ function drawPrep(st, items, team) {
     { done: items.length > 0, label: 'Montar repertório', info: items.length ? `${items.length} música(s)` : 'nenhuma música ainda', act: 'songs', btn: items.length ? 'Editar' : 'Montar' },
     { done: !!st.rehearsalAt, label: 'Marcar ensaio', info: st.rehearsalAt ? `${fmtShort(st.rehearsalAt)} às ${fmtTime(st.rehearsalAt)}` : 'sem data', act: 'times', btn: st.rehearsalAt ? 'Mudar' : 'Marcar' },
     { done: !!st.arrivalAt, label: 'Chegada na igreja', info: st.arrivalAt ? `às ${fmtTime(st.arrivalAt)}` : 'sem horário', act: 'times', btn: st.arrivalAt ? 'Mudar' : 'Definir' },
-    { done: !!sentList()[st.id], label: 'Enviar a lista para a equipe', info: sentList()[st.id] ? 'enviada' : 'pelo WhatsApp', act: items.length ? 'share' : '', btn: 'Enviar' },
+    { done: !!st.readyAt, label: 'Avisar a equipe que está pronto', info: st.readyAt ? readyLabel(st) : 'aviso no celular de cada um', act: items.length ? 'ready' : '', btn: st.readyAt ? 'De novo' : 'Avisar' },
     { done: !!team && team.length > 0 && ok === team.length, label: 'Equipe confirmada', info: team ? `${ok} de ${team.length}` : '…', act: '', btn: '' },
   ];
   const left = steps.filter(x => !x.done).length;
@@ -626,7 +639,7 @@ function drawPrep(st, items, team) {
     ${steps.map(x => `<div class="p-step${x.done ? ' done' : ''}">
       <span class="p-ck">${x.done ? '✓' : ''}</span>
       <span class="grow"><b>${esc(x.label)}</b><span class="muted small"> · ${esc(x.info)}</span></span>
-      ${x.act && (!x.done || x.act !== 'share') ? `<button class="btn sm${x.done ? '' : ' primary'}" data-do="${x.act}">${esc(x.btn)}</button>` : ''}
+      ${x.act ? `<button class="btn sm${x.done ? '' : ' primary'}" data-do="${x.act}">${esc(x.btn)}</button>` : ''}
     </div>`).join('')}`;
 }
 
@@ -1471,6 +1484,10 @@ function viewSet(id) {
         <button class="btn" id="pdfBtn">📄 PDF</button>
       </div>
       <ul class="list" id="items"></ul>
+      ${st.remote && canEdit ? `<div class="ready-row">
+        <button class="btn ${st.readyAt ? '' : 'primary'}" id="readyBtn">📣 ${st.readyAt ? 'Avisar a equipe de novo' : 'Repertório pronto · avisar a equipe'}</button>
+        <span class="muted small" id="readyInfo">${st.readyAt ? '✓ Equipe ' + esc(readyLabel(st)) : 'Cada pessoa escalada recebe as músicas no celular.'}</span>
+      </div>` : ''}
       ${st.remote ? `<div class="card" id="teamCard">
         <div class="row"><h2 class="grow" style="margin:0">🎶 Escala</h2>
           ${isLeader() ? '<button class="btn sm" id="timesBtn">🕐 Horários</button><button class="btn sm primary" id="teamBtn">✏️ Escala</button>' : ''}</div>
@@ -1523,6 +1540,13 @@ function viewSet(id) {
     }).catch(() => { const el = $('#setTeam'); if (el) el.innerHTML = '<p class="muted small" style="margin:8px 0 0">Sem conexão para ver a escala.</p>'; });
   };
   $('#teamBtn')?.addEventListener('click', () => openTeam(st, drawTeam));
+  $('#readyBtn')?.addEventListener('click', e => notifyReady(st, e.target, async () => {
+    if (cloudTimer) { clearTimeout(cloudTimer); cloudTimer = null; await saveSetCloud(st); }
+  }).then(() => {
+    if (!$('#readyBtn') || !st.readyAt) return;
+    $('#readyBtn').textContent = '📣 Avisar a equipe de novo'; $('#readyBtn').classList.remove('primary');
+    $('#readyInfo').textContent = '✓ Equipe ' + readyLabel(st);
+  }));
   $('#timesBtn')?.addEventListener('click', () => openTimes(st, drawTeam));
   drawTeam();
 

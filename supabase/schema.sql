@@ -460,3 +460,6 @@ select cron.schedule('avisos-ministrante', '0 12 * * *', $$
       'x-cron-secret', (select decrypted_secret from vault.decrypted_secrets where name = 'cron_secret')),
     body := '{}'::jsonb);
 $$);
+
+-- =============================================================== aviso "repertório pronto"
+alter table public.events add column if not exists songs_ready_at timestamptz;

@@ -3,6 +3,7 @@
 //    uma vez por culto, com a lista do que preparar
 //  - { action: 'test' } com a sessão da pessoa: manda um aviso de teste para os aparelhos dela
 //  - { action: 'scaled', event_id, user_ids } com a sessão de um líder: avisa quem acabou de ser escalado
+//  - { action: 'ready', event_id } com a sessão do líder ou de quem ministra o culto: avisa a equipe que o repertório está pronto
 import { createClient } from 'npm:@supabase/supabase-js@2';
 import webpush from 'npm:web-push@3.6.7';
 
@@ -78,6 +79,43 @@ Deno.serve(async (req) => {
       }));
     }
     return reply(200, { sent });
+  }
+
+  // repertório pronto: avisa toda a equipe escalada (menos quem mandou)
+  if (body.action === 'ready') {
+    const token = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
+    const { data: u } = await admin.auth.getUser(token);
+    if (!u?.user) return reply(401, { error: 'Entre na sua conta de novo.' });
+    const me = u.user.id;
+    const { data: ev } = await admin.from('events').select('id, ministry_id, title, starts_at, published').eq('id', body.event_id).maybeSingle();
+    if (!ev) return reply(404, { error: 'Culto não encontrado.' });
+    const { data: lead } = await admin.from('members').select('user_id').eq('ministry_id', ev.ministry_id)
+      .eq('user_id', me).eq('role', 'leader').eq('active', true).maybeSingle();
+    const { data: myRoster } = await admin.from('roster').select('id').eq('user_id', me);
+    const { data: team } = await admin.from('event_team').select('user_id, roster_id, function').eq('event_id', ev.id);
+    const mine = (r: { user_id: string | null; roster_id: string | null }) => r.user_id === me || (myRoster || []).some(x => x.id === r.roster_id);
+    const minister = (team || []).some(r => r.function === 'Ministrante' && mine(r));
+    if (!lead && !minister) return reply(403, { error: 'Só o líder ou quem ministra este culto pode avisar a equipe.' });
+    const { data: rows } = await admin.from('event_songs').select('position, songs(title)').eq('event_id', ev.id).order('position');
+    const titles = (rows || []).map(r => (r as { songs?: { title?: string } }).songs?.title).filter(Boolean) as string[];
+    if (!titles.length) return reply(400, { error: 'O repertório ainda não tem músicas.' });
+    const people = [...new Set((team || []).filter(r => r.user_id && !mine(r)).map(r => r.user_id as string))];
+    const titleCase = (t: string) => t.charAt(0) + t.slice(1).toLowerCase();
+    const list = titles.slice(0, 6).map(t => (t === t.toUpperCase() ? titleCase(t) : t)).join(', ') + (titles.length > 6 ? '…' : '');
+    let delivered = 0;
+    if (ev.published !== false) {
+      for (const uid of people) {
+        const r = await sendTo(uid, {
+          title: `🎵 Repertório pronto: ${day(ev.starts_at)}`,
+          body: `${titles.length} música(s): ${list}. Toque para ensaiar.`,
+          url: `./#/set/${ev.id}`,
+          tag: `ready-${ev.id}`,
+        });
+        if (r.ok) delivered++;
+      }
+    }
+    await admin.from('events').update({ songs_ready_at: new Date().toISOString() }).eq('id', ev.id);
+    return reply(200, { people: people.length, delivered });
   }
 
   if (req.headers.get('x-cron-secret') !== cfg.cron_secret) return reply(401, { error: 'não autorizado' });

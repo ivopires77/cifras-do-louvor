@@ -334,3 +334,5 @@ body.stage #view { max-width: none; padding: 0 18px calc(40vh + env(safe-area-in
 .stage-next b { color: var(--accent); }
 .stage-bar { position: fixed; z-index: 5; left: 0; right: 0; top: 0; display: flex; gap: 8px; align-items: center;
   padding: calc(8px + env(safe-area-inset-top)) 12px 8px; background: rgba(20,22,28,.96); border-bottom: 1px solid #323746; }
+.ready-row { display: flex; flex-direction: column; gap: 6px; }
+.ready-row .btn { width: 100%; }
