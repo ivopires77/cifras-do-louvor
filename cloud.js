@@ -110,7 +110,8 @@ async function cloudSaveBirth(birthDate) {
   cloud.needBirth = false;
 }
 async function cloudSignOut() {
-  await cloud.sb.auth.signOut().catch(() => {});
+  // 'local': sai só deste aparelho; no computador/celular a conta continua aberta
+  await cloud.sb.auth.signOut({ scope: 'local' }).catch(() => {});
   cloudForget();
 }
 
@@ -235,6 +236,7 @@ async function syncSongs() {
   if (!inMinistry() || cloud.syncing) return;
   cloud.syncing = true;
   try {
+    if (isLeader()) await uploadLeaderLocals(); // o que o líder salvou só neste aparelho vai para todos os aparelhos dele (e da equipe)
     const { data, error } = await cloud.sb.from('songs').select('*').eq('ministry_id', cloud.ministry.id);
     if (error) throw error;
     const local = Object.fromEntries(db.songs.map(s => [s.id, s]));
@@ -272,6 +274,13 @@ async function cloudUploadSong(s) {
   db.songs.push(saved);
   saveDB();
   return saved;
+}
+
+// líder: músicas (menos as de exemplo) e repertórios de hoje em diante que estão só neste aparelho sobem sozinhos
+async function uploadLeaderLocals() {
+  const today = localDate();
+  for (const s of db.songs.filter(x => !x.remote && !/(^|,\s*)exemplo\b/i.test(x.tags || ''))) await cloudUploadSong(s);
+  for (const st of db.sets.filter(x => !x.remote && x.date && x.date >= today)) await cloudUploadSet(st);
 }
 
 // envia as músicas e os repertórios que estão só neste aparelho para o ministério (líder)

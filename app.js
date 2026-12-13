@@ -1862,6 +1862,19 @@ if (cloudOk) {
     const h = location.hash || '#/';
     if (cloud.firstAccess || cloud.needBirth || h === '#/' || h === '#/songs' || h.startsWith('#/conta')) route();
   }).catch(() => { /* sem internet: segue com os dados do aparelho */ });
+  // celular e computador ao mesmo tempo: ao voltar para o app, busca o que mudou no outro aparelho
+  let refreshing = false;
+  document.addEventListener('visibilitychange', async () => {
+    if (document.visibilityState !== 'visible' || refreshing || !cloud.user || Date.now() - (cloud.lastSync || 0) < 30e3) return;
+    refreshing = true;
+    try {
+      localStorage.removeItem('cifras.next');
+      await cloudRefresh();
+      const h = location.hash || '#/';
+      const typing = /^(INPUT|TEXTAREA|SELECT)$/.test(document.activeElement?.tagName || '') || $('.picker');
+      if (!typing && /^#\/(songs|sets|conta)?$/.test(h)) route();
+    } catch (e) { /* sem internet */ } finally { refreshing = false; }
+  });
 }
 if ('serviceWorker' in navigator && location.protocol.startsWith('http')) {
   const hadVersion = !!navigator.serviceWorker.controller;
