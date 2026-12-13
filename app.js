@@ -373,6 +373,7 @@ function route() {
     case 'set': return viewSet(p1);
     case 'settings': return viewSettings();
     case 'conta': return viewAccount();
+    case 'ausencias': return viewAbsences();
     default: location.hash = '#/';
   }
 }
@@ -416,7 +417,7 @@ function daysUntil(dateStr) {
 }
 
 // ============================================================ perfil: quem tem mais de uma função escolhe ao abrir o app
-// a escolha vale enquanto o app estiver aberto (sessionStorage); ao abrir de novo, pergunta outra vez
+// a última escolha fica salva no aparelho; troca pelo "Trocar" no Início
 const PROFILE_KEY = 'cifras.profile';
 const PROFILE_INFO = {
   Ministrante: ['🎤', 'Monta o repertório e conduz o culto'],
@@ -433,12 +434,12 @@ const pIcon = f => (PROFILE_INFO[f] || ['🎵'])[0];
 function profile() {
   const f = inMinistry() ? cloud.functions || [] : [];
   if (f.length <= 1) return f[0] || null;
-  const p = sessionStorage.getItem(PROFILE_KEY);
+  const p = localStorage.getItem(PROFILE_KEY);
   return f.includes(p) ? p : null;
 }
 const needProfile = () => inMinistry() && (cloud.functions || []).length > 1 && !profile();
 function setProfile(p) {
-  sessionStorage.setItem(PROFILE_KEY, p);
+  localStorage.setItem(PROFILE_KEY, p);
   prefs.showChords = !LYRICS_ONLY.includes(p); // vocal e bateria abrem só com a letra (dá para ligar a cifra na música)
   savePrefs();
 }
@@ -477,23 +478,119 @@ function viewProfile() {
   };
 }
 
+// ---------------------------------------------------------------- aniversários e ausências (Início)
+const homeExtras = () => (inMinistry() && cloud.sb ? `<div id="bdayBox"></div>
+  <a class="banner" href="#/ausencias">📅 Dias em que não posso servir <span>›</span></a>` : '');
+function drawBirthdays() {
+  const box = $('#bdayBox');
+  if (!box) return;
+  const show = list => {
+    if (!$('#bdayBox')) return;
+    const today = localDate();
+    box.innerHTML = list.length ? `<div class="card bday"><div class="muted small">🎂 Aniversários</div>
+      ${list.map(b => `<div class="b-row${b.day === today ? ' today' : ''}"><b>${esc(b.name)}</b>
+        <span class="muted small">${b.day === today ? 'Hoje! 🎉' : esc(fmtShort(b.day + 'T12:00:00'))}</span></div>`).join('')}</div>` : '';
+  };
+  try { const c = JSON.parse(localStorage.getItem('cifras.bdays')); if (c?.on === localDate()) return show(c.list); } catch (e) { /* ignora */ }
+  cloudBirthdays(7).then(list => { localStorage.setItem('cifras.bdays', JSON.stringify({ on: localDate(), list })); show(list); }).catch(() => {});
+}
+
+async function viewAbsences() {
+  setShell({ title: 'Não posso servir', back: '#/', tab: 'home' });
+  if (!inMinistry() || !cloud.sb) { location.hash = '#/'; return; }
+  view.innerHTML = '<p class="muted">Carregando…</p>';
+  let roster, list;
+  try { [roster, list] = await Promise.all([cloudRoster(), cloudAbsences()]); }
+  catch (err) { view.innerHTML = `<p class="msg err">${esc(cloudError(err))}</p>`; return; }
+  const lead = isLeader();
+  const me = roster.find(r => r.user_id === cloud.user.id);
+  const mine = list.filter(a => lead || a.roster_id === me?.id);
+  view.innerHTML = `
+    <div class="stack narrow">
+      <p class="muted" style="margin:0">Marque os dias em que você <b>não pode</b> servir (viagem, trabalho…). O líder vê na hora de montar a escala.</p>
+      ${me || lead ? `<div class="card stack">
+        ${lead ? `<label class="field">Quem<select id="abWho">${roster.map(r => `<option value="${r.id}" ${r.id === me?.id ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></label>` : ''}
+        <label class="field">Dia<input type="date" id="abDay" min="${localDate()}"></label>
+        <label class="field">Motivo (opcional)<input id="abNote" maxlength="80" placeholder="Ex.: viagem"></label>
+        <p class="msg" id="abMsg"></p>
+        <button class="btn primary" id="abAdd">Adicionar</button>
+      </div>` : '<p class="msg err">Seu nome ainda não está ligado à lista da equipe. Fale com o líder.</p>'}
+      <h2 style="margin:8px 0 0">${lead ? 'Ausências da equipe' : 'Seus dias marcados'}</h2>
+      <ul class="list">${mine.length ? mine.map(a => `<li class="item">
+        <div class="info"><div class="t">${esc(cap(fmtDay(a.day + 'T12:00:00')))}</div>
+        <div class="s">${lead ? esc(a.roster?.name || '') : ''}${lead && a.note ? ' · ' : ''}${esc(a.note || '')}</div></div>
+        <button class="icon-btn" data-del="${a.id}" aria-label="Remover">✕</button></li>`).join('')
+        : '<li class="empty">Nenhum dia marcado.</li>'}</ul>
+    </div>`;
+  $('#abAdd')?.addEventListener('click', e => busy(e.target, $('#abMsg'), async () => {
+    const day = $('#abDay').value;
+    if (!day) throw Object.assign(new Error('Escolha o dia.'), { friendly: true });
+    await cloudAddAbsence(lead ? $('#abWho').value : me.id, day, $('#abNote').value.trim());
+    const scaled = db.sets.find(x => x.remote && x.date === day && (x.mine || []).length);
+    toast(scaled ? 'Marcado. Você já está escalado nesse dia: avise na escala que não pode.' : 'Dia marcado');
+    viewAbsences();
+  }));
+  view.querySelector('.list').onclick = async e => {
+    const b = e.target.closest('[data-del]');
+    if (!b) return;
+    await busy(b, null, async () => { await cloudDelAbsence(b.dataset.del); viewAbsences(); });
+  };
+}
+
+// ---------------------------------------------------------------- histórico das músicas
+function songHistory(songId) {
+  const today = localDate();
+  const dates = db.sets.filter(s => s.date && s.date <= today && (!inMinistry() || s.remote) && s.items.some(it => it.songId === songId))
+    .map(s => s.date).sort();
+  const last = dates[dates.length - 1] || null;
+  const d90 = localDate(new Date(Date.now() - 90 * 864e5));
+  return { last, days: last ? Math.round((Date.parse(today) - Date.parse(last)) / 864e5) : null, n90: dates.filter(d => d >= d90).length };
+}
+function historyLabel(h) {
+  if (!h.last) return 'nunca tocada';
+  const ago = h.days === 0 ? 'tocada hoje' : h.days === 1 ? 'tocada ontem' : h.days < 14 ? `tocada há ${h.days} dias`
+    : h.days < 60 ? `tocada há ${Math.round(h.days / 7)} semanas` : `tocada há ${Math.round(h.days / 30)} meses`;
+  return ago + (h.n90 > 1 ? ` · ${h.n90}x em 3 meses` : '');
+}
+
 // ---------------------------------------------------------------- tela de quem ministra
 const setTime = st => new Date(st.startsAt || st.date + 'T12:00:00').getTime();
 const songKey = (s, tp) => (s.key ? transposeKey(s.key, tp || 0, useFlats(s, tp || 0)) : '');
 
-function setShareText(st) {
-  const lines = [`${st.name} — ${fmtDate(st.date)}`, ''];
+const APP_URL = 'https://ivopires77.github.io/cifras-do-louvor/';
+function setShareText(st, team) {
+  const lines = [`*${st.name}* — ${cap(fmtDay(st.startsAt || st.date + 'T12:00:00'))}`];
+  const times = [
+    st.startsAt ? `⛪ Culto ${fmtTime(st.startsAt)}` : '',
+    st.arrivalAt ? `🕐 Chegada ${fmtTime(st.arrivalAt)}` : '',
+    st.rehearsalAt ? `🎤 Ensaio ${fmtShort(st.rehearsalAt)} ${fmtTime(st.rehearsalAt)}` : '',
+  ].filter(Boolean);
+  if (times.length) lines.push(times.join(' · '));
+  lines.push('', '🎵 *Repertório*');
   st.items.forEach((it, i) => {
     const s = getSong(it.songId);
     if (!s) return;
     const k = songKey(s, it.tp);
     lines.push(`${i + 1}. ${s.title}${k ? ` (${k})` : ''}${s.artist ? ' — ' + s.artist : ''}`);
+    if (it.note) lines.push(`   📝 ${it.note}`);
+    if (listenLink(s)) lines.push(`   ${listenIcon(listenLink(s))} ${listenLink(s)}`);
   });
+  const people = (team || []).filter(p => p.status !== 'declined');
+  if (people.length) {
+    lines.push('', '🎶 *Escala*');
+    for (const f of FUNCTIONS) {
+      const names = people.filter(p => p.functions.includes(f)).map(p => p.name);
+      if (names.length) lines.push(`${pIcon(f)} ${f}: ${names.join(', ')}`);
+    }
+  }
   if (st.notes) lines.push('', st.notes);
+  if (st.youtube) lines.push('', `▶️ Playlist: ${st.youtube}`);
+  if (st.remote) lines.push('', `📱 No app: ${APP_URL}#/set/${st.id}`);
   return lines.join('\n');
 }
-async function shareSet(st) {
-  const text = setShareText(st);
+const whatsUrl = text => 'https://wa.me/?text=' + encodeURIComponent(text);
+async function shareSet(st, team) {
+  const text = setShareText(st, team);
   try {
     if (navigator.share) await navigator.share({ title: st.name, text });
     else { await navigator.clipboard.writeText(text); toast('Lista copiada — cole no WhatsApp'); }
@@ -514,8 +611,10 @@ function viewMinister() {
         <div class="row"><span class="muted small grow">📖 Versículo do dia</span><button class="link-btn" id="shareVerse" hidden>Compartilhar</button></div>
         <p class="v-text muted">Carregando…</p>
       </div>
+      ${homeExtras()}
     </div>`;
   drawVerse();
+  drawBirthdays();
   drawMinister();
   // o app pode ter ficado aberto em segundo plano: busca o repertório atualizado
   if (cloud.sb && Date.now() - (cloud.lastSync || 0) > 60e3) {
@@ -729,8 +828,12 @@ async function openTeam(st, after) {
   el.innerHTML = '<div class="sheet"><p class="muted">Carregando equipe…</p></div>';
   document.body.appendChild(el);
   el.onclick = e => { if (e.target === el || e.target.closest('[data-close]')) el.remove(); };
-  let roster, rows;
-  try { [roster, rows] = await Promise.all([cloudRoster(), cloudTeamRows(st.id)]); }
+  let roster, rows, away = {};
+  try {
+    let abs;
+    [roster, rows, abs] = await Promise.all([cloudRoster(), cloudTeamRows(st.id), cloudAbsences(st.date).catch(() => [])]);
+    abs.filter(a => a.day === st.date).forEach(a => { away[a.roster_id] = a.note || 'sem motivo'; });
+  }
   catch (err) { el.remove(); toast(cloudError(err)); return; }
   // escolhido[função] = Set(roster_id)
   const picked = Object.fromEntries(FUNCTIONS.map(f => [f, new Set()]));
@@ -743,11 +846,12 @@ async function openTeam(st, after) {
     $('.sheet', el).innerHTML = `
       <div class="row"><strong class="grow">Escala · ${esc(fmtShort(st.startsAt || st.date + 'T12:00:00'))}</strong><button class="icon-btn" data-close aria-label="Fechar">✕</button></div>
       <p class="muted small" style="margin:4px 0 8px">Toque nos nomes para escalar. ${total} pessoa(s) escalada(s).</p>
+      ${Object.keys(away).length ? `<p class="small away-line">⛔ Não podem neste dia: ${roster.filter(r => away[r.id]).map(r => `<b>${esc(r.name)}</b> (${esc(away[r.id])})`).join(', ')}</p>` : ''}
       <div class="team-pick">${Object.keys(picked).map(f => {
         const people = roster.filter(r => (r.functions || []).includes(f) || picked[f].has(r.id));
         if (!people.length) return '';
         return `<div class="tp-fn"><div class="tp-h">${pIcon(f)} ${esc(f)}${picked[f].size ? ` <span class="muted small">· ${picked[f].size}</span>` : ''}</div>
-          <div class="chips">${people.map(r => `<button class="chip check${picked[f].has(r.id) ? ' on' : ''}" data-f="${esc(f)}" data-r="${r.id}">${esc(r.name)}${picked[f].has(r.id) ? mark(r.id) : ''}${r.user_id ? '' : ' <span class="muted small">(sem app)</span>'}</button>`).join('')}</div></div>`;
+          <div class="chips">${people.map(r => `<button class="chip check${picked[f].has(r.id) ? ' on' : ''}${away[r.id] ? ' away' : ''}" data-f="${esc(f)}" data-r="${r.id}">${away[r.id] ? '⛔ ' : ''}${esc(r.name)}${picked[f].has(r.id) ? mark(r.id) : ''}${r.user_id ? '' : ' <span class="muted small">(sem app)</span>'}</button>`).join('')}</div></div>`;
       }).join('')}</div>
       <p class="msg" id="tmMsg"></p>
       <button class="btn primary" id="tmSave" style="width:100%">Salvar escala e avisar</button>`;
@@ -757,6 +861,10 @@ async function openTeam(st, after) {
     const b = e.target.closest('[data-r]');
     if (b) {
       const set = picked[b.dataset.f];
+      if (!set.has(b.dataset.r) && away[b.dataset.r]) {
+        const who = roster.find(r => r.id === b.dataset.r)?.name || '';
+        if (!confirm(`${who} marcou que não pode neste dia (${away[b.dataset.r]}). Escalar mesmo assim?`)) return;
+      }
       set.has(b.dataset.r) ? set.delete(b.dataset.r) : set.add(b.dataset.r);
       const y = $('.team-pick', el).scrollTop; draw(); $('.team-pick', el).scrollTop = y;
       return;
@@ -832,7 +940,9 @@ function viewHome() {
         <p class="v-text muted">Carregando…</p>
       </div>
       <div id="nextBox"></div>
+      ${homeExtras()}
     </div>`;
+  drawBirthdays();
 
   drawVerse();
   drawNext();
@@ -949,6 +1059,7 @@ function viewStage(q) {
       <button class="icon-btn" data-st="chords" id="stChords">🎸</button>
     </div>
     <div class="stage-head" id="stageHead"></div>
+    <div class="stage-note" id="stageNote" hidden></div>
     <div class="song stage-song" id="stageSong"></div>
     <div class="stage-next" id="stageNext"></div>`;
 
@@ -959,6 +1070,8 @@ function viewStage(q) {
     const capo = (it.capo ?? song.capo) || 0;
     const k = song.key ? transposeKey(song.key, semis, useFlats(song, semis)) : '';
     $('#stageHead').innerHTML = `<span>${list.length > 1 ? `${pos + 1}/${list.length} · ` : ''}<b>${esc(song.title)}</b></span>${k ? `<span class="badge">${esc(k)}${capo ? ` · capo ${capo}` : ''}</span>` : ''}`;
+    $('#stageNote').hidden = !it.note;
+    $('#stageNote').textContent = it.note ? '📝 ' + it.note : '';
     const stSong = $('#stageSong');
     stSong.style.fontSize = prefs.stageSize + 'px';
     stSong.innerHTML = renderSong(song.content, semis - capo, useFlats(song, semis - capo), prefs.showChords);
@@ -1104,7 +1217,9 @@ function viewSong(id, q) {
         <span id="keyInfo"></span>
         <span id="bpmInfo"></span>
         ${listenLink(song) ? `<a class="listen" href="${esc(listenLink(song))}" target="_blank" rel="noopener">${listenIcon(listenLink(song))} Ouvir</a>` : ''}
+        ${db.sets.length ? `<span class="muted small">🕘 ${esc(historyLabel(songHistory(song.id)))}</span>` : ''}
       </div>
+      ${item?.note ? `<div class="set-note">📝 ${esc(item.note)}</div>` : ''}
     </div>
     <div class="song" id="songBody"></div>`;
   $('#songBody').addEventListener('click', () => { if (scrollRAF) stopScroll(); }); // tocar na letra pausa a rolagem
@@ -1550,7 +1665,7 @@ function viewSet(id) {
   view.innerHTML = `
     <div class="stack">
       ${st.remote ? `<p class="muted small" style="margin:0" id="cloudLine">${isLeader() ? '👥 Compartilhado com a equipe · as mudanças são salvas sozinhas' : canEdit ? '🎤 Você ministra este culto · as mudanças vão para a equipe' : '👥 Repertório do ministério'}</p>`
-        : (isLeader() ? `<p class="muted small" style="margin:0">📱 Só neste aparelho · <button class="link-btn" id="shareSet">Enviar para a equipe</button></p>` : '')}
+        : (isLeader() && inMinistry() ? `<p class="muted small" style="margin:0" id="upLine">👥 Enviando para a equipe…</p>` : '')}
       <div class="grid2">
         <label class="field">Nome<input id="stName" value="${esc(st.name)}" ${ro}></label>
         <label class="field">Data<input id="stDate" type="date" value="${esc(st.date)}" ${ro}></label>
@@ -1563,6 +1678,7 @@ function viewSet(id) {
         <button class="btn" id="pdfBtn">📄 PDF</button>
         ${st.youtube ? `<a class="btn" href="${esc(st.youtube)}" target="_blank" rel="noopener" style="text-decoration:none">▶️ Playlist</a>` : ''}
         ${st.youtube && isLeader() && cloud.sb ? '<button class="btn" id="ytSyncBtn">🔗 Links da playlist</button>' : ''}
+        ${canEdit ? '<button class="btn" id="waBtn">💬 WhatsApp</button>' : ''}
       </div>
       <ul class="list" id="items"></ul>
       ${st.remote && canEdit ? `<div class="ready-row">
@@ -1595,13 +1711,14 @@ function viewSet(id) {
   };
   if (canMeta) ['stName', 'stDate'].forEach(i => { if ($('#' + i)) $('#' + i).oninput = persist; });
   if (canEdit && $('#stNotes')) $('#stNotes').oninput = persist;
-  $('#shareSet')?.addEventListener('click', e => busy(e.target, null, async () => {
-    const saved = await cloudUploadSet(st);
-    toast('Repertório enviado para a equipe');
+  // repertório do líder que ainda está só no aparelho: vai para a equipe sozinho
+  if ($('#upLine')) cloudUploadSet(st).then(saved => {
+    if (!location.hash.startsWith('#/set/' + st.id)) return;
     location.hash = `#/set/${saved.id}`;
     if (saved.id === st.id) route();
-  }));
+  }).catch(() => { if ($('#upLine')) $('#upLine').textContent = '📱 Sem internet: vai para a equipe quando a conexão voltar.'; });
 
+  let lastTeam = [];
   const drawTeam = () => {
     if (!st.remote || !$('#setTeam')) return;
     $('#setTimes').innerHTML = [
@@ -1610,6 +1727,7 @@ function viewSet(id) {
       st.rehearsalAt ? `<span>🎤 Ensaio <b>${esc(fmtShort(st.rehearsalAt))} ${fmtTime(st.rehearsalAt)}</b></span>` : '',
     ].join('');
     cloudEventTeam(st.id).then(team => {
+      lastTeam = team;
       const el = $('#setTeam');
       if (!el) return;
       const ok = team.filter(p => p.status === 'confirmed').length;
@@ -1630,8 +1748,18 @@ function viewSet(id) {
   }));
   $('#timesBtn')?.addEventListener('click', () => openTimes(st, drawTeam));
   $('#ytSyncBtn')?.addEventListener('click', () => openYtSync(st.youtube, route));
+  $('#waBtn')?.addEventListener('click', () => {
+    if (!st.items.length) { toast('Adicione músicas primeiro'); return; }
+    window.open(whatsUrl(setShareText(st, lastTeam)), '_blank');
+  });
   drawTeam();
 
+  // quem monta vê se a música foi tocada há pouco (para não repetir demais)
+  const recent = id => {
+    if (!canEdit) return '';
+    const h = songHistory(id);
+    return h.last && h.days <= 21 && h.last < (st.date || '') ? ` · <span class="warn">${esc(historyLabel(h))}</span>` : '';
+  };
   const drawItems = () => {
     st.items = st.items.filter(it => getSong(it.songId));
     $('#items').innerHTML = st.items.length ? st.items.map((it, i) => {
@@ -1639,7 +1767,9 @@ function viewSet(id) {
       const k = s.key ? transposeKey(s.key, it.tp || 0, useFlats(s, it.tp || 0)) : '';
       return `<li class="item" data-i="${i}">
         <span class="num">${i + 1}</span>
-        <div class="info" data-open="${i}"><div class="t">${esc(s.title)}</div><div class="s">${esc(s.artist || '')}</div></div>
+        <div class="info" data-open="${i}"><div class="t">${esc(s.title)}</div><div class="s">${esc(s.artist || '')}${recent(s.id)}</div>
+          ${it.note ? `<div class="it-note">📝 ${esc(it.note)}</div>` : ''}</div>
+        ${canEdit ? `<button class="icon-btn${it.note ? ' on' : ''}" data-note="${i}" aria-label="Nota para a banda">📝</button>` : ''}
         ${listenLink(s) ? `<a class="icon-btn" href="${esc(listenLink(s))}" target="_blank" rel="noopener" aria-label="Ouvir">${listenIcon(listenLink(s))}</a>` : ''}
         ${k && canEdit ? `<select class="key-sel" data-key="${i}" aria-label="Tom">${Array.from({ length: 12 }, (_, j) => j - 6).map(j => `<option value="${j}" ${j === (it.tp || 0) ? 'selected' : ''}>${esc(transposeKey(s.key, j, useFlats(s, j)))}</option>`).join('')}</select>`
           : k ? `<span class="badge">${esc(k)}</span>` : ''}
@@ -1656,9 +1786,17 @@ function viewSet(id) {
     saveDB(); pushCloud();
   };
   $('#items').onclick = e => {
-    const t = e.target.closest('[data-up],[data-down],[data-rm],[data-open]');
+    const t = e.target.closest('[data-up],[data-down],[data-rm],[data-open],[data-note]');
     if (!t) return;
     const d = t.dataset;
+    if (d.note !== undefined) {
+      const it = st.items[d.note];
+      const v = prompt('Nota para a banda nesta música (ex.: intro 2x, só voz e violão no 1º refrão, termina no refrão):', it.note || '');
+      if (v === null) return;
+      it.note = v.trim().slice(0, 200);
+      saveDB(); drawItems(); pushCloud();
+      return;
+    }
     if (d.open !== undefined) { location.hash = `#/song/${st.items[d.open].songId}?set=${st.id}&i=${d.open}`; return; }
     if (d.up !== undefined) { const i = +d.up; [st.items[i - 1], st.items[i]] = [st.items[i], st.items[i - 1]]; }
     if (d.down !== undefined) { const i = +d.down; [st.items[i + 1], st.items[i]] = [st.items[i], st.items[i + 1]]; }
@@ -1690,7 +1828,7 @@ function viewSet(id) {
     db.sets = db.sets.filter(x => x.id !== st.id); saveDB();
     location.hash = '#/sets';
   });
-  $('#shareBtn').onclick = () => shareSet(st);
+  $('#shareBtn').onclick = () => shareSet(st, lastTeam);
   drawItems();
 }
 
@@ -1708,7 +1846,7 @@ function openPicker(onPick, { onlyRemote = false } = {}) {
     const q = norm(input.value.trim());
     const songs = db.songs.slice().sort(byTitle).filter(s => (!onlyRemote || s.remote) && (!q || norm(s.title + ' ' + s.artist).includes(q)));
     $('.list', el).innerHTML = songs.map(s => `<li class="item" data-id="${s.id}">
-      <div class="info"><div class="t">${esc(s.title)}</div><div class="s">${esc(s.artist || '')}</div></div>
+      <div class="info"><div class="t">${esc(s.title)}</div><div class="s">${esc(s.artist || '')}${s.artist ? ' · ' : ''}<span class="${(songHistory(s.id).days ?? 99) <= 21 ? 'warn' : ''}">${esc(historyLabel(songHistory(s.id)))}</span></div></div>
       ${s.key ? `<span class="badge">${esc(transposeKey(s.key, s.tp || 0, useFlats(s, s.tp || 0)))}</span>` : ''}</li>`).join('')
       || '<li class="empty">Nenhuma música.</li>';
   };
@@ -2098,7 +2236,7 @@ function viewSettings() {
           <button class="btn sm" id="ytChange">Trocar chave</button>
         </div>
       </div>` : ''}
-      <div class="card stack">
+      ${!inMinistry() || isLeader() ? `<div class="card stack">
         <h2>Backup e compartilhamento</h2>
         <p class="muted small" style="margin:0">As músicas ficam salvas neste aparelho. Exporte um arquivo para fazer backup ou enviar para outro integrante do ministério, que pode importar no app dele.</p>
         <div class="row">
@@ -2106,7 +2244,7 @@ function viewSettings() {
           <label class="btn">⬆ Importar arquivo<input type="file" id="imp" accept=".json,application/json" hidden></label>
         </div>
         <p class="muted small" style="margin:0">${db.songs.length} música(s) · ${db.sets.length} repertório(s)</p>
-      </div>
+      </div>` : ''}
       <p class="muted small" style="text-align:center">Cifras do Louvor · feito para servir 🙏<br><span id="appVer"></span></p>
     </div>`;
   window.caches?.keys().then(ks => { const v = ks.map(k => k.match(/^cifras-v(\d+)$/)?.[1]).filter(Boolean).sort((a, b) => b - a)[0]; if (v && $('#appVer')) $('#appVer').textContent = 'Versão ' + v; });
@@ -2148,7 +2286,7 @@ function viewSettings() {
   $('#acc').value = prefs.accidentals;
   $('#theme').onchange = e => { prefs.theme = e.target.value; savePrefs(); applyTheme(); };
   $('#acc').onchange = e => { prefs.accidentals = e.target.value; savePrefs(); };
-  $('#exp').onclick = () => {
+  if ($('#exp')) $('#exp').onclick = () => {
     const blob = new Blob([JSON.stringify({ app: 'cifras-do-louvor', version: 1, exportedAt: new Date().toISOString(), ...db }, null, 2)], { type: 'application/json' });
     const a = document.createElement('a');
     a.href = URL.createObjectURL(blob);
@@ -2156,7 +2294,7 @@ function viewSettings() {
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 1000);
   };
-  $('#imp').onchange = async e => {
+  if ($('#imp')) $('#imp').onchange = async e => {
     const file = e.target.files[0];
     if (!file) return;
     try {

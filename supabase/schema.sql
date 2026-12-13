@@ -483,3 +483,57 @@ begin
 end $$;
 revoke execute on function public.youtube_set_key(text) from public, anon, authenticated;
 grant execute on function public.youtube_set_key(text) to service_role;
+
+-- dias em que a pessoa não pode servir (ela mesma marca; o líder também pode marcar por quem não tem app)
+create table public.absences (
+  id uuid primary key default gen_random_uuid(),
+  ministry_id uuid not null references public.ministries on delete cascade,
+  roster_id uuid not null references public.roster on delete cascade,
+  day date not null,
+  note text not null default '',
+  created_by uuid default auth.uid() references auth.users on delete set null,
+  created_at timestamptz not null default now(),
+  unique (roster_id, day)
+);
+alter table public.absences enable row level security;
+revoke all on public.absences from anon;
+grant select, insert, delete on public.absences to authenticated;
+create policy absences_select on public.absences for select to authenticated using (public.is_member(ministry_id));
+create policy absences_insert on public.absences for insert to authenticated with check (
+  exists (select 1 from public.roster r where r.id = roster_id and r.ministry_id = absences.ministry_id
+          and (r.user_id = auth.uid() or public.is_leader(r.ministry_id))));
+create policy absences_delete on public.absences for delete to authenticated using (
+  exists (select 1 from public.roster r where r.id = roster_id
+          and (r.user_id = auth.uid() or public.is_leader(r.ministry_id))));
+create index absences_ministry_day on public.absences (ministry_id, day);
+
+-- aniversários dos próximos dias (só nome e dia, sem o ano) para quem é do ministério
+create or replace function public.team_birthdays(m uuid, days int default 7)
+returns table (name text, day date)
+language sql stable security definer set search_path = public as $$
+  with b as (
+    select coalesce(r.name, p.name) as name, mp.birth_date,
+      make_date(extract(year from (now() at time zone 'America/Sao_Paulo'))::int, extract(month from mp.birth_date)::int,
+        least(extract(day from mp.birth_date)::int, case when extract(month from mp.birth_date) = 2 then 28 else 31 end)) as d
+    from members mm
+    join member_private mp on mp.user_id = mm.user_id
+    left join roster r on r.user_id = mm.user_id and r.ministry_id = mm.ministry_id
+    left join profiles p on p.id = mm.user_id
+    where mm.ministry_id = m and mm.active and mp.birth_date is not null and public.is_member(m)
+  ), n as (
+    select name, case when d < (now() at time zone 'America/Sao_Paulo')::date then (d + interval '1 year')::date else d end as day from b
+  )
+  select name, day from n where day <= (now() at time zone 'America/Sao_Paulo')::date + days order by day, name;
+$$;
+revoke execute on function public.team_birthdays(uuid, int) from public, anon;
+grant execute on function public.team_birthdays(uuid, int) to authenticated;
+
+-- aviso de aniversário enviado (um por aniversariante por dia)
+create table public.birthday_sent (
+  user_id uuid not null references auth.users on delete cascade,
+  day date not null,
+  primary key (user_id, day)
+);
+alter table public.birthday_sent enable row level security;
+revoke all on public.birthday_sent from anon, authenticated;
+grant all on public.birthday_sent to service_role;

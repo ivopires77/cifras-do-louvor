@@ -306,7 +306,7 @@ const eventToSet = (ev, rows, local, mine) => {
     arrivalAt: ev.arrival_at, rehearsalAt: ev.rehearsal_at, youtube: ev.youtube_playlist, spotify: ev.spotify_playlist,
     readyAt: ev.songs_ready_at || null,
     items: rows.sort((a, b) => a.position - b.position).map((r, i) => ({
-      songId: r.song_id, tp: r.transpose,
+      songId: r.song_id, tp: r.transpose, note: r.note || '',
       capo: (oldItems.find(o => o.rowId === r.id) || oldItems[i] || {}).capo || 0, // capo é pessoal
       rowId: r.id,
     })),
@@ -363,7 +363,7 @@ async function cloudSaveSet(st) {
   let rows = [];
   if (st.items.length) {
     const ins = await cloud.sb.from('event_songs')
-      .insert(st.items.map((it, i) => ({ event_id: ev.id, song_id: it.songId, position: i, transpose: it.tp || 0 })))
+      .insert(st.items.map((it, i) => ({ event_id: ev.id, song_id: it.songId, position: i, transpose: it.tp || 0, note: it.note || '' })))
       .select();
     if (ins.error) throw ins.error;
     rows = ins.data;
@@ -385,7 +385,7 @@ async function cloudSaveSetSongs(st) {
   let rows = [];
   if (st.items.length) {
     const ins = await cloud.sb.from('event_songs')
-      .insert(st.items.map((it, i) => ({ event_id: st.id, song_id: it.songId, position: i, transpose: it.tp || 0 })))
+      .insert(st.items.map((it, i) => ({ event_id: st.id, song_id: it.songId, position: i, transpose: it.tp || 0, note: it.note || '' })))
       .select();
     if (ins.error) throw ins.error;
     rows = ins.data;
@@ -515,3 +515,26 @@ async function cloudYoutubeStatus() { return (await youtubeCall({ action: 'statu
 function cloudYoutubeSetKey(key) { return youtubeCall({ action: 'set_key', key }); }
 function cloudYoutubePreview(playlist) { return youtubeCall({ action: 'preview', playlist }); }
 function cloudYoutubeApply(pairs) { return youtubeCall({ action: 'apply', pairs }); }
+
+// ---------------------------------------------------------------- ausências (dias em que a pessoa não pode servir)
+async function cloudAbsences(from = localDate()) {
+  const { data, error } = await cloud.sb.from('absences').select('id, roster_id, day, note, roster(name, user_id)')
+    .eq('ministry_id', cloud.ministry.id).gte('day', from).order('day');
+  if (error) throw error;
+  return data;
+}
+async function cloudAddAbsence(rosterId, day, note) {
+  const { error } = await cloud.sb.from('absences').insert({ ministry_id: cloud.ministry.id, roster_id: rosterId, day, note: note || '' });
+  if (error && !/duplicate key/i.test(error.message)) throw error;
+}
+async function cloudDelAbsence(id) {
+  const { error } = await cloud.sb.from('absences').delete().eq('id', id);
+  if (error) throw error;
+}
+
+// ---------------------------------------------------------------- aniversários (próximos dias)
+async function cloudBirthdays(days = 7) {
+  const { data, error } = await cloud.sb.rpc('team_birthdays', { m: cloud.ministry.id, days });
+  if (error) throw error;
+  return data || [];
+}

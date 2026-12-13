@@ -2,6 +2,7 @@
 //  - agendamento às 9h e às 15h (cabeçalho x-cron-secret):
 //    · quem ministra um culto em 7 dias ou menos (uma vez por culto), com a lista do que preparar
 //    · toda a equipe escalada na véspera do ensaio e na véspera do culto (ou no dia, se foi marcado em cima da hora)
+//    · aniversário de alguém do ministério: a equipe recebe o aviso no dia
 //  - { action: 'test' } com a sessão da pessoa: manda um aviso de teste para os aparelhos dela
 //  - { action: 'scaled', event_id, user_ids } com a sessão de um líder: avisa quem acabou de ser escalado
 //  - { action: 'ready', event_id } com a sessão do líder ou de quem ministra o culto: avisa a equipe que o repertório está pronto
@@ -189,5 +190,32 @@ Deno.serve(async (req) => {
       }
     }
   }
+  // aniversário: de manhã, a equipe do ministério recebe o aviso (e o aniversariante, um parabéns)
+  const md = today.slice(5); // MM-DD
+  const { data: births } = await admin.from('member_private').select('user_id, birth_date').not('birth_date', 'is', null);
+  for (const b of births || []) {
+    const bmd = String(b.birth_date).slice(5);
+    if (bmd !== md && !(bmd === '02-29' && md === '02-28')) continue;
+    const { data: done } = await admin.from('birthday_sent').select('day').eq('user_id', b.user_id).eq('day', today).maybeSingle();
+    if (done) continue;
+    const { data: ros } = await admin.from('roster').select('name').eq('user_id', b.user_id).limit(1).maybeSingle();
+    const { data: prof } = await admin.from('profiles').select('name').eq('id', b.user_id).maybeSingle();
+    const name = ros?.name || prof?.name || 'alguém da equipe';
+    const first = name.split(' ')[0];
+    const { data: mins } = await admin.from('members').select('ministry_id').eq('user_id', b.user_id).eq('active', true);
+    const ids = (mins || []).map(m => m.ministry_id);
+    if (!ids.length) continue;
+    const { data: mates } = await admin.from('members').select('user_id').in('ministry_id', ids).eq('active', true);
+    let ok = 0;
+    for (const uid of new Set((mates || []).map(m => m.user_id))) {
+      const r = await sendTo(uid, uid === b.user_id
+        ? { title: `🎂 Feliz aniversário, ${first}!`, body: 'Que Deus te abençoe muito. Obrigado por servir no louvor! 🙏', url: './#/', tag: `bday-${b.user_id}` }
+        : { title: `🎂 Hoje é aniversário de ${name}!`, body: `Mande um abraço para ${first} 🎉`, url: './#/', tag: `bday-${b.user_id}` });
+      ok += r.ok;
+    }
+    if (ok) await admin.from('birthday_sent').insert({ user_id: b.user_id, day: today });
+    sent.push({ birthday: b.user_id, ok });
+  }
+
   return reply(200, { sent });
 });
