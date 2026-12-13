@@ -880,6 +880,7 @@ function viewSong(id, q) {
       </div>
     </div>
     <div class="song" id="songBody"></div>`;
+  $('#songBody').addEventListener('click', () => { if (scrollRAF) stopScroll(); }); // tocar na letra pausa a rolagem
 
   const keys = song.key ? Array.from({ length: 12 }, (_, k) => k - 6) : [];
   const controls = document.createElement('div');
@@ -926,8 +927,8 @@ function viewSong(id, q) {
       </div>
       <div class="group" title="Rolagem automática">
         <button class="icon-btn" data-act="slower" aria-label="Mais devagar">−</button>
-        <button class="icon-btn" data-act="scroll" id="scrollBtn" aria-label="Rolagem automática">▶</button>
-        <span class="lbl" id="speedLbl"></span>
+        <button class="icon-btn txt scroll-btn" data-act="scroll" id="scrollBtn" aria-label="Rolagem automática">▶ Rolar</button>
+        <span class="lbl" id="speedLbl" title="Velocidade"></span>
         <button class="icon-btn" data-act="faster" aria-label="Mais rápido">+</button>
       </div>
     </div>
@@ -964,7 +965,7 @@ function viewSong(id, q) {
     $('#chordsBtn').classList.toggle('on', prefs.showChords);
     $('#simpleBtn').classList.toggle('on', !!prefs.simple);
     $('#simpleBtn').disabled = !prefs.showChords;
-    $('#speedLbl').textContent = prefs.scrollSpeed;
+    $('#speedLbl').textContent = 'vel. ' + prefs.scrollSpeed;
     $('#bpmInfo').textContent = song.bpm ? `♩ ${song.bpm} BPM` : '';
     drawMetro();
   };
@@ -1126,12 +1127,12 @@ function startScroll() {
     scrollRAF = requestAnimationFrame(step);
   };
   scrollRAF = requestAnimationFrame(step);
-  const b = $('#scrollBtn'); if (b) { b.textContent = '⏸'; b.classList.add('on'); }
+  const b = $('#scrollBtn'); if (b) { b.textContent = '⏸ Parar'; b.classList.add('on'); }
 }
 function stopScroll() {
   if (scrollRAF) cancelAnimationFrame(scrollRAF);
   scrollRAF = null;
-  const b = $('#scrollBtn'); if (b) { b.textContent = '▶'; b.classList.remove('on'); }
+  const b = $('#scrollBtn'); if (b) { b.textContent = '▶ Rolar'; b.classList.remove('on'); }
 }
 
 // ---- manter a tela ligada enquanto a cifra está aberta

@@ -312,3 +312,4 @@ body.song-mode .toast { bottom: calc(150px + env(safe-area-inset-bottom)); }
 .prep .p-ck { width: 22px; height: 22px; flex: none; border-radius: 50%; border: 2px solid var(--border); display: grid; place-items: center; font-size: .8rem; font-weight: 700; }
 .prep .p-step.done .p-ck { background: #2fbf71; border-color: #2fbf71; color: #fff; }
 .prep .p-step.done b { color: var(--muted); font-weight: 500; }
+.scroll-btn { min-width: 5.6em; }
