@@ -450,10 +450,11 @@ end $$;
 revoke execute on function public.set_event_times(uuid, timestamptz, timestamptz) from public, anon;
 grant execute on function public.set_event_times(uuid, timestamptz, timestamptz) to authenticated;
 
--- todo dia às 9h (Brasília) a função "reminders" avisa quem ministra daqui a 7 dias ou menos
+-- todo dia às 9h e às 15h (Brasília) a função "reminders" avisa quem ministra daqui a 7 dias ou menos
+-- e a equipe na véspera do ensaio e do culto
 create extension if not exists pg_cron;
 create extension if not exists pg_net schema extensions;
-select cron.schedule('avisos-ministrante', '0 12 * * *', $$
+select cron.schedule('avisos-ministrante', '0 12,18 * * *', $$
   select net.http_post(
     url := 'https://wgdgshomihroojvphycv.supabase.co/functions/v1/reminders',
     headers := jsonb_build_object('Content-Type', 'application/json',

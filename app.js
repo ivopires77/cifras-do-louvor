@@ -2030,7 +2030,7 @@ function viewSettings() {
     const drawPush = async () => {
       const st = await pushState().catch(() => 'unsupported');
       $('#pushTxt').innerHTML = {
-        on: 'Ligados neste celular. Quem ministra é avisado 7 dias antes do culto.',
+        on: 'Ligados neste celular. Você recebe: quando for escalado, quando o repertório ficar pronto e na véspera do ensaio e do culto (quem ministra, também 7 dias antes).',
         off: 'Desligados. Ative para ser avisado das suas escalas.',
         denied: 'Bloqueados. Libere as notificações deste app nas configurações do celular.',
         install: 'No iPhone, adicione o app à tela de início (Compartilhar → Adicionar à Tela de Início) e abra por lá para ativar.',

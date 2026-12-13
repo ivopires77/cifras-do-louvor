@@ -1,6 +1,7 @@
 // Avisos no celular (web push).
-//  - agendamento diário (cabeçalho x-cron-secret): avisa quem ministra um culto que acontece em 7 dias ou menos,
-//    uma vez por culto, com a lista do que preparar
+//  - agendamento às 9h e às 15h (cabeçalho x-cron-secret):
+//    · quem ministra um culto em 7 dias ou menos (uma vez por culto), com a lista do que preparar
+//    · toda a equipe escalada na véspera do ensaio e na véspera do culto (ou no dia, se foi marcado em cima da hora)
 //  - { action: 'test' } com a sessão da pessoa: manda um aviso de teste para os aparelhos dela
 //  - { action: 'scaled', event_id, user_ids } com a sessão de um líder: avisa quem acabou de ser escalado
 //  - { action: 'ready', event_id } com a sessão do líder ou de quem ministra o culto: avisa a equipe que o repertório está pronto
@@ -147,6 +148,45 @@ Deno.serve(async (req) => {
       // só marca como avisado quando chegou em algum aparelho (quem ainda não ligou os avisos recebe depois)
       if (r.ok) await admin.from('reminders_sent').insert({ event_id: ev.id, user_id, kind: 'week' });
       sent.push({ event: ev.id, ...r });
+    }
+  }
+
+  // véspera (ou dia) do ensaio e do culto: toda a equipe escalada, menos quem avisou que não pode
+  const ymd = (d: Date | string) => new Date(d).toLocaleDateString('en-CA', { timeZone: TZ });
+  const today = ymd(new Date(now));
+  const tomorrow = ymd(new Date(now + 864e5));
+  const when = (iso: string) => (ymd(iso) === today ? 'Hoje' : 'Amanhã');
+  const soon = (iso: string | null) => !!iso && new Date(iso).getTime() > now && [today, tomorrow].includes(ymd(iso));
+  const { data: evs2 } = await admin.from('events')
+    .select('id, starts_at, arrival_at, rehearsal_at, published')
+    .gte('starts_at', new Date(now).toISOString())
+    .lte('starts_at', new Date(now + 9 * 864e5).toISOString());
+  for (const ev of evs2 || []) {
+    if (ev.published === false) continue;
+    const jobs: { kind: string; at: string }[] = [];
+    if (soon(ev.rehearsal_at)) jobs.push({ kind: 'eve_rehearsal', at: ev.rehearsal_at });
+    if (soon(ev.starts_at)) jobs.push({ kind: 'eve_service', at: ev.starts_at });
+    if (!jobs.length) continue;
+    const { data: team } = await admin.from('event_team').select('user_id, function, status').eq('event_id', ev.id).not('user_id', 'is', null);
+    const people = new Map<string, { fns: string[]; status: string }>();
+    for (const r of team || []) {
+      const p = people.get(r.user_id) || { fns: [], status: r.status };
+      p.fns.push(r.function);
+      people.set(r.user_id, p);
+    }
+    for (const job of jobs) {
+      for (const [uid, p] of people) {
+        if (p.status === 'declined') continue;
+        const { data: done } = await admin.from('reminders_sent').select('kind').eq('event_id', ev.id).eq('user_id', uid).eq('kind', job.kind).maybeSingle();
+        if (done) continue;
+        const ask = p.status === 'pending' ? ' Você ainda não confirmou: toque para confirmar.' : '';
+        const payload = job.kind === 'eve_rehearsal'
+          ? { title: `🎤 ${when(job.at)} tem ensaio às ${time(job.at)}`, body: `Ensaio para o culto de ${day(ev.starts_at)}. Você: ${p.fns.join(' · ')}.${ask}`, url: `./#/set/${ev.id}`, tag: `reh-${ev.id}` }
+          : { title: `⛪ ${when(job.at)}: culto às ${time(job.at)}`, body: `${ev.arrival_at ? `Chegada às ${time(ev.arrival_at)}. ` : ''}Você: ${p.fns.join(' · ')}.${ask}`, url: './#/', tag: `svc-${ev.id}` };
+        const r = await sendTo(uid, payload);
+        if (r.ok) await admin.from('reminders_sent').insert({ event_id: ev.id, user_id: uid, kind: job.kind });
+        sent.push({ event: ev.id, kind: job.kind, ...r });
+      }
     }
   }
   return reply(200, { sent });
