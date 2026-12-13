@@ -502,3 +502,16 @@ async function cloudNotifyReady(eventId) {
   }
   return data;
 }
+
+// ---------------------------------------------------------------- YouTube (líder)
+async function youtubeCall(body) {
+  const { data, error } = await cloud.sb.functions.invoke('youtube', { body });
+  if (!error) return data;
+  let msg = '';
+  try { msg = (await error.context.json()).error; } catch (e) { /* sem corpo */ }
+  throw msg ? Object.assign(new Error(msg), { friendly: true }) : error;
+}
+async function cloudYoutubeStatus() { return (await youtubeCall({ action: 'status' })).key; }
+function cloudYoutubeSetKey(key) { return youtubeCall({ action: 'set_key', key }); }
+function cloudYoutubePreview(playlist) { return youtubeCall({ action: 'preview', playlist }); }
+function cloudYoutubeApply(pairs) { return youtubeCall({ action: 'apply', pairs }); }

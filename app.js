@@ -681,6 +681,47 @@ function openTimes(st, after = drawMinister) {
   });
 }
 
+// ---------------------------------------------------------------- links da playlist do YouTube (líder)
+function openYtSync(playlist, after) {
+  const el = document.createElement('div');
+  el.className = 'picker';
+  el.innerHTML = `<div class="sheet stack">
+    <div class="row"><strong class="grow">🔗 Links da playlist</strong><button class="icon-btn" data-close aria-label="Fechar">✕</button></div>
+    <label class="field">Link da playlist (YouTube ou YouTube Music)<input type="url" id="yPl" placeholder="https://music.youtube.com/playlist?list=…" value="${esc(playlist || '')}"></label>
+    <button class="btn" id="yGo">Buscar músicas da playlist</button>
+    <p class="msg" id="yMsg"></p>
+    <div id="yRes" class="stack"></div>
+  </div>`;
+  document.body.appendChild(el);
+  el.onclick = e => { if (e.target === el || e.target.closest('[data-close]')) el.remove(); };
+  const go = () => busy($('#yGo', el), $('#yMsg', el), async () => {
+    const r = await cloudYoutubePreview($('#yPl', el).value);
+    const same = m => m.current.includes(m.video_id);
+    const opts = r.songs.slice().sort((a, b) => a.title.localeCompare(b.title))
+      .map(x => `<option value="${esc(x.id)}">${esc(x.title)}${x.has ? ' (já tem link)' : ''}</option>`).join('');
+    $('#yRes', el).innerHTML = `
+      <p class="muted small" style="margin:0">${r.total} vídeo(s) na playlist · ${r.matches.length} música(s) reconhecida(s) pelo nome.</p>
+      ${r.matches.map(m => `<label class="yt-row"><input type="checkbox" data-s="${esc(m.song_id)}" data-v="${esc(m.video_id)}" ${same(m) ? 'disabled' : m.current ? '' : 'checked'}>
+        <span><strong>${esc(m.song_title)}</strong><br><span class="muted small">▶️ ${esc(m.video_title)}${m.channel ? ' · ' + esc(m.channel) : ''}${same(m) ? ' · já está salvo' : m.current ? ' · troca o link atual' : ''}</span></span></label>`).join('')}
+      ${r.rest.length ? `<p class="muted small" style="margin:8px 0 0">Não reconheci estes. Escolha a música de cada um, se quiser:</p>
+        ${r.rest.map(v => `<label class="field small">▶️ ${esc(v.title)}<select data-v="${esc(v.video_id)}"><option value="">— deixar sem —</option>${opts}</select></label>`).join('')}` : ''}
+      ${r.total ? '<button class="btn primary" id="ySave">Salvar links</button>' : ''}`;
+    $('#ySave', el)?.addEventListener('click', e => busy(e.target, $('#yMsg', el), async () => {
+      const pairs = [
+        ...[...el.querySelectorAll('input[data-s]:checked')].map(c => ({ song_id: c.dataset.s, video_id: c.dataset.v })),
+        ...[...el.querySelectorAll('select[data-v]')].filter(x => x.value).map(x => ({ song_id: x.value, video_id: x.dataset.v })),
+      ];
+      if (!pairs.length) throw Object.assign(new Error('Marque pelo menos uma música.'), { friendly: true });
+      const { saved } = await cloudYoutubeApply(pairs);
+      cloud.lastSync = 0; await syncSongs();
+      el.remove(); toast(`${saved} link(s) salvo(s) ▶️`);
+      after();
+    }));
+  });
+  $('#yGo', el).onclick = go;
+  if (playlist) go();
+}
+
 // ---------------------------------------------------------------- escala do culto (líder)
 async function openTeam(st, after) {
   const el = document.createElement('div');
@@ -1521,6 +1562,7 @@ function viewSet(id) {
         ${canEdit ? '<button class="btn" id="addBtn">+ Adicionar música</button>' : ''}
         <button class="btn" id="pdfBtn">📄 PDF</button>
         ${st.youtube ? `<a class="btn" href="${esc(st.youtube)}" target="_blank" rel="noopener" style="text-decoration:none">▶️ Playlist</a>` : ''}
+        ${st.youtube && isLeader() && cloud.sb ? '<button class="btn" id="ytSyncBtn">🔗 Links da playlist</button>' : ''}
       </div>
       <ul class="list" id="items"></ul>
       ${st.remote && canEdit ? `<div class="ready-row">
@@ -1587,6 +1629,7 @@ function viewSet(id) {
     $('#readyInfo').textContent = '✓ Equipe ' + readyLabel(st);
   }));
   $('#timesBtn')?.addEventListener('click', () => openTimes(st, drawTeam));
+  $('#ytSyncBtn')?.addEventListener('click', () => openYtSync(st.youtube, route));
   drawTeam();
 
   const drawItems = () => {
@@ -2042,6 +2085,19 @@ function viewSettings() {
         <p class="msg" id="pushMsg"></p>
         <div class="row" id="pushBtns"></div>
       </div>` : ''}
+      ${isLeader() && cloud.sb ? `<div class="card stack" id="ytBox">
+        <h2>▶️ YouTube</h2>
+        <p class="muted small" style="margin:0" id="ytTxt">Verificando…</p>
+        <div class="row" id="ytKeyRow" hidden>
+          <label class="field grow"><input id="ytKey" type="password" autocomplete="off" placeholder="Chave (começa com AIza…)"></label>
+          <button class="btn primary" id="ytKeySave">Salvar</button>
+        </div>
+        <p class="msg" id="ytMsg"></p>
+        <div class="row" id="ytBtns" hidden>
+          <button class="btn primary" id="ytSync">🔗 Puxar links de uma playlist</button>
+          <button class="btn sm" id="ytChange">Trocar chave</button>
+        </div>
+      </div>` : ''}
       <div class="card stack">
         <h2>Backup e compartilhamento</h2>
         <p class="muted small" style="margin:0">As músicas ficam salvas neste aparelho. Exporte um arquivo para fazer backup ou enviar para outro integrante do ministério, que pode importar no app dele.</p>
@@ -2074,6 +2130,19 @@ function viewSettings() {
       }));
     };
     drawPush();
+  }
+  if ($('#ytBox')) {
+    const drawYt = has => {
+      $('#ytTxt').textContent = has ? 'Ligado ✓ O app lê a playlist e coloca o link certo em cada música.'
+        : 'Cole a chave da API do YouTube para o app ler as playlists. Ela fica guardada no servidor, só o líder usa.';
+      $('#ytKeyRow').hidden = has; $('#ytBtns').hidden = !has;
+    };
+    cloudYoutubeStatus().then(drawYt).catch(err => { $('#ytTxt').textContent = cloudError(err); drawYt(false); });
+    $('#ytKeySave').onclick = e => busy(e.target, $('#ytMsg'), async () => {
+      await cloudYoutubeSetKey($('#ytKey').value); $('#ytKey').value = ''; toast('YouTube ligado ▶️'); drawYt(true);
+    });
+    $('#ytChange').onclick = () => { $('#ytKeyRow').hidden = false; $('#ytKey').focus(); };
+    $('#ytSync').onclick = () => openYtSync(db.sets.find(x => x.remote && x.youtube && x.date >= localDate())?.youtube || '', () => {});
   }
   $('#theme').value = prefs.theme;
   $('#acc').value = prefs.accidentals;

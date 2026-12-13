@@ -349,3 +349,9 @@ body.stage #view { max-width: none; padding: 0 18px calc(40vh + env(safe-area-in
   #items .item:has(.key-sel) > :nth-child(3) { margin-left: 2em; }
   #items .item:has(.key-sel) .key-sel { margin-right: auto; }
 }
+.yt-row { display: flex; gap: 10px; align-items: flex-start; padding: 8px 0; border-bottom: 1px solid var(--border); }
+.yt-row input { margin-top: 4px; width: 20px; height: 20px; flex: none; }
+#ytBox .field { min-width: 0; }
+.picker #yRes { overflow: auto; min-height: 0; }
+[hidden] { display: none !important; }
+.card .msg:empty { display: none; }

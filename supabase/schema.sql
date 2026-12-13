@@ -464,3 +464,22 @@ $$);
 
 -- =============================================================== aviso "repertório pronto"
 alter table public.events add column if not exists songs_ready_at timestamptz;
+
+-- chave da API do YouTube (cofre); só a função "youtube" lê e grava
+create or replace function public.youtube_key() returns text
+language sql stable security definer set search_path = public as $$
+  select decrypted_secret from vault.decrypted_secrets where name = 'youtube_key' limit 1;
+$$;
+revoke execute on function public.youtube_key() from public, anon, authenticated;
+grant execute on function public.youtube_key() to service_role;
+
+create or replace function public.youtube_set_key(k text) returns void
+language plpgsql security definer set search_path = public as $$
+declare sid uuid;
+begin
+  select id into sid from vault.secrets where name = 'youtube_key';
+  if sid is null then perform vault.create_secret(k, 'youtube_key');
+  else perform vault.update_secret(sid, k); end if;
+end $$;
+revoke execute on function public.youtube_set_key(text) from public, anon, authenticated;
+grant execute on function public.youtube_set_key(text) to service_role;
