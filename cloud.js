@@ -515,6 +515,7 @@ async function cloudYoutubeStatus() { return (await youtubeCall({ action: 'statu
 function cloudYoutubeSetKey(key) { return youtubeCall({ action: 'set_key', key }); }
 function cloudYoutubePreview(playlist) { return youtubeCall({ action: 'preview', playlist }); }
 function cloudYoutubeApply(pairs) { return youtubeCall({ action: 'apply', pairs }); }
+function cloudLinkInfo(url) { return youtubeCall({ action: 'video', url }); }
 
 // ---------------------------------------------------------------- ausências (dias em que a pessoa não pode servir)
 async function cloudAbsences(from = localDate()) {

@@ -408,3 +408,9 @@ div.field { display: flex; flex-direction: column; gap: 4px; font-size: .85rem; 
 .tm-warn input { width: 20px; height: 20px; }
 /* iPhone: campo com letra menor que 16px faz o Safari dar zoom na tela ao digitar */
 @media (max-width: 700px) { input, select, textarea, textarea.code { font-size: 16px !important; } }
+.find-row { margin-top: -4px; }
+.grid3 > * { min-width: 0; }
+@media (max-width: 560px) {
+  .grid3 { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) !important; }
+  .grid3 > :nth-child(3) { grid-column: 1 / -1; }
+}

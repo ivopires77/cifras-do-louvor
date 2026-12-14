@@ -3,6 +3,8 @@
 //  - { action: 'set_key', key }      → testa a chave no YouTube e guarda no cofre (vault)
 //  - { action: 'preview', playlist } → lê a playlist e sugere o vídeo de cada música (pelo nome)
 //  - { action: 'apply', pairs: [{ song_id, video_id }] } → salva o link de cada música
+//  - { action: 'video', url } → nome da música e do artista a partir do link de um vídeo do YouTube ou de uma faixa do Spotify
+//    (o Spotify não precisa da chave; também aceita o cabeçalho x-cron-secret, para conferir se está funcionando)
 // A chave nunca vai para o app: fica no servidor e só esta função a lê.
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
@@ -18,7 +20,7 @@ const API = 'https://www.googleapis.com/youtube/v3';
 const VID = /^[A-Za-z0-9_-]{11}$/;
 
 // "Até Que Eu Não (Ao Vivo) | Daniel Berg" → "ate que eu nao daniel berg"
-const norm = (s: string) => (s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase()
+const norm = (s: string) => (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase()
   .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ').replace(/[^a-z0-9]+/g, ' ').trim();
 
 function playlistId(input: string) {
@@ -48,6 +50,38 @@ Deno.serve(async (req) => {
   const admin = createClient(Deno.env.get('SUPABASE_URL')!, Deno.env.get('SUPABASE_SERVICE_ROLE_KEY')!,
     { auth: { persistSession: false, autoRefreshToken: false } });
 
+  const body = await req.json().catch(() => ({}));
+
+  // Spotify: nome e artista pela prévia pública do link (oEmbed + og:description), sem chave
+  const spotifyInfo = async (url: string) => {
+    const m = url.match(/open\.spotify\.com\/(?:intl-[a-z-]+\/)?track\/([A-Za-z0-9]{22})/);
+    if (!m) return null;
+    const link = `https://open.spotify.com/track/${m[1]}`;
+    let title = '', artist = '';
+    try {
+      const o = await (await fetch(`https://open.spotify.com/oembed?url=${encodeURIComponent(link)}`)).json();
+      title = String(o?.title || '');
+    } catch (e) { /* segue com a página */ }
+    try {
+      const html = await (await fetch(link, { headers: { 'User-Agent': 'Mozilla/5.0', 'Accept-Language': 'pt-BR' } })).text();
+      const meta = (p: string) => html.match(new RegExp(`<meta[^>]+(?:property|name)="${p}"[^>]+content="([^"]*)"`, 'i'))?.[1] || '';
+      const dec = (x: string) => x.replace(/&amp;/g, '&').replace(/&#x27;|&#39;/g, "'").replace(/&quot;/g, '"');
+      if (!title) title = dec(meta('og:title'));
+      // "Fernandinho · Galileu · Song · 2015"
+      const d = dec(meta('og:description')).split(' · ').map(x => x.trim());
+      if (d.length >= 2) artist = d[0];
+      if (!artist) artist = dec(meta('music:musician_description'));
+    } catch (e) { /* sem artista */ }
+    if (!title) throw Object.assign(new Error('Não consegui ler esse link do Spotify.'), { friendly: true });
+    return { title: title.replace(/\s*[-–]\s*(ao vivo|live|remaster.*)$/i, '').trim(), artist };
+  };
+  if (body.action === 'video' && req.headers.get('x-cron-secret')) {
+    const { data: cfg } = await admin.rpc('push_config');
+    if (req.headers.get('x-cron-secret') !== cfg?.cron_secret) return reply(401, { error: 'não autorizado' });
+    try { return reply(200, await spotifyInfo(String(body.url || '')) || { error: 'só Spotify neste teste' }); }
+    catch (e) { return reply(400, { error: (e as Error).message }); }
+  }
+
   const token = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
   const { data: u } = await admin.auth.getUser(token);
   if (!u?.user) return reply(401, { error: 'Entre na sua conta de novo.' });
@@ -56,8 +90,12 @@ Deno.serve(async (req) => {
   if (!lead) return reply(403, { error: 'Só o líder pode ligar o YouTube.' });
   const ministry = lead.ministry_id;
 
-  const body = await req.json().catch(() => ({}));
   try {
+    if (body.action === 'video' && /spotify\.com/.test(String(body.url || ''))) {
+      const r = await spotifyInfo(String(body.url));
+      if (!r) return reply(400, { error: 'Cole o link de uma música do Spotify (open.spotify.com/track/…).' });
+      return reply(200, r);
+    }
     const { data: savedKey } = await admin.rpc('youtube_key');
 
     if (body.action === 'status') return reply(200, { key: !!savedKey });
@@ -111,6 +149,27 @@ Deno.serve(async (req) => {
       }
       const rest = items.filter(v => !used.has(v.video_id));
       return reply(200, { total: items.length, matches, rest, songs: (songs || []).map(s => ({ id: s.id, title: s.title, has: !!s.youtube })) });
+    }
+
+    if (body.action === 'video') {
+      const m = String(body.url || '').match(/(?:v=|youtu\.be\/|\/shorts\/|\/live\/)([A-Za-z0-9_-]{11})/);
+      if (!m) return reply(400, { error: 'Cole um link de vídeo do YouTube.' });
+      const j = await yt(`videos?part=snippet&id=${m[1]}`, savedKey);
+      const sn = j.items?.[0]?.snippet;
+      if (!sn) return reply(404, { error: 'Vídeo não encontrado (pode estar privado).' });
+      const channel = String(sn.channelTitle || '').replace(/ - Topic$/i, '').replace(/\s*(oficial|official|vevo|music)$/i, '').trim();
+      // "Galileu | Fernandinho (Ao Vivo)", "Fernandinho - Galileu (Clipe Oficial)", "Galileu"
+      let t = String(sn.title || '').replace(/\([^)]*\)|\[[^\]]*\]/g, ' ').replace(/\s+/g, ' ').trim();
+      let title = t, artist = channel;
+      const parts = t.split(/\s+[-–|]\s+/).map(x => x.trim()).filter(Boolean);
+      if (parts.length >= 2) {
+        const c = norm(channel);
+        const i = parts.findIndex(x => norm(x) === c || (c && norm(x).includes(c)) || (c && c.includes(norm(x))));
+        if (i >= 0) { artist = parts[i]; title = parts.filter((_, k) => k !== i)[0]; }
+        else { title = parts[0]; artist = parts[1]; }
+      }
+      title = title.replace(/\b(clipe|video|vídeo|oficial|official|lyric|letra|ao vivo|live)\b/gi, '').replace(/\s+/g, ' ').trim() || t;
+      return reply(200, { title, artist, video_title: sn.title, channel: sn.channelTitle });
     }
 
     if (body.action === 'apply') {

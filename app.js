@@ -1566,6 +1566,12 @@ function viewEdit(id) {
       <label class="field">▶️ Link para ouvir (YouTube, YouTube Music ou Spotify)
         <input name="link" type="url" inputmode="url" value="${esc(listenLink(s))}" placeholder="Cole o link da música (pode ser de dentro da playlist)">
       </label>
+      <div class="row find-row">
+        <button class="btn" type="button" id="findChord">🔎 Buscar cifra</button>
+        <button class="btn" type="button" id="findBpm">⏱️ Buscar BPM</button>
+        <button class="btn" type="button" id="tapBpm" title="Toque no ritmo da música, umas 4 vezes">👆 Medir BPM</button>
+        <span class="muted small grow" id="findMsg"></span>
+      </div>
       <div class="editor-grid">
         <div class="stack">
           <label class="field">Cifra (cole aqui)
@@ -1595,6 +1601,38 @@ function viewEdit(id) {
   };
   form.content.oninput = pv;
   pv();
+
+  // nome e artista pelo link (YouTube com a chave do ministério; Spotify sem chave)
+  const fillFromLink = async () => {
+    const link = form.link.value.trim();
+    if (!link || !isLeader() || !cloud.sb || !/youtu|spotify\./.test(link)) return false;
+    $('#findMsg').textContent = 'Lendo o link…';
+    try {
+      const r = await cloudLinkInfo(link);
+      if (!form.title.value.trim() && r.title) form.title.value = r.title;
+      if (!form.artist.value.trim() && r.artist) form.artist.value = r.artist;
+      $('#findMsg').textContent = r.title ? `✓ ${r.title}${r.artist ? ' — ' + r.artist : ''}` : '';
+      return true;
+    } catch (err) { $('#findMsg').textContent = cloudError(err); return false; }
+  };
+  form.link.addEventListener('change', () => { if (!form.title.value.trim()) fillFromLink(); });
+  // abre a busca numa aba nova (aberta já no toque, senão o iPhone bloqueia)
+  const search = async q => {
+    const w = window.open('about:blank', '_blank');
+    if (!form.title.value.trim()) await fillFromLink();
+    const name = [form.title.value.trim(), form.artist.value.trim()].filter(Boolean).join(' ');
+    if (!name) { w?.close(); toast('Escreva o título (ou cole o link) primeiro'); return; }
+    const url = 'https://www.google.com/search?q=' + encodeURIComponent(q + ' ' + name);
+    if (w) w.location.href = url; else location.href = url;
+  };
+  $('#findChord').onclick = () => search('cifra');
+  $('#findBpm').onclick = () => search('bpm');
+  $('#tapBpm').onclick = () => {
+    const v = metroTap();
+    if (v && v >= 30 && v <= 260) { form.bpm.value = v; $('#tapBpm').textContent = `👆 ${v} BPM`; }
+    else $('#tapBpm').textContent = '👆 de novo…';
+    clearTimeout($('#tapBpm').t); $('#tapBpm').t = setTimeout(() => { if ($('#tapBpm')) $('#tapBpm').textContent = '👆 Medir BPM'; }, 2600);
+  };
 
   const submitBtn = form.querySelector('[type=submit]');
   form.onsubmit = async e => {
