@@ -130,6 +130,24 @@ function isTabLine(line) {
   const t = line.trim();
   return t.length >= 6 && TAB_RE.test(t) && (t.match(/[-–—]/g) || []).length >= 4 && /[|]|-{3}/.test(t);
 }
+// o ministério não usa tablatura: tira as linhas de tab, o título "[Tab - Intro]" e o "Parte 1 de 2" do site de cifra
+const TAB_HEAD_RE = /^\s*\[?\s*(tab|tablatura|dedilhado|riff)\b[^\]]*\]?\s*:?\s*$/i;
+const TAB_PART_RE = /^\s*parte\s+\d+\s+de\s+\d+\s*$/i;
+function stripTabs(text) {
+  const lines = cleanText(text).split('\n');
+  const out = [];
+  for (const l of lines) {
+    const x = l.replace(/\t/g, '    ');
+    if (isTabLine(x)) { // acorde escrito logo em cima da tab também sai
+      if (out.length && isChordLine(out[out.length - 1].replace(/\t/g, '    '))) out.pop();
+      continue;
+    }
+    if (TAB_HEAD_RE.test(x) || TAB_PART_RE.test(x)) continue;
+    out.push(l);
+  }
+  return out.join('\n').replace(/\n{3,}/g, '\n\n').replace(/^\n+/, '');
+}
+const hasTabs = text => stripTabs(text) !== cleanText(text).replace(/\n{3,}/g, '\n\n').replace(/^\n+/, '');
 function classify(line) {
   if (!line.trim()) return 'blank';
   if (isTabLine(line)) return 'tab';
@@ -211,18 +229,13 @@ const lyricHTML = l => `<div class="ln">${esc(l)}</div>`;
 const cleanText = t => String(t || '').replace(/\r/g, '').replace(/[\u200B-\u200D\u2060\uFEFF\u00AD]/g, '').replace(/[\u00A0\u2007\u202F]/g, ' ');
 function renderSong(text, semis, flats, showChords, simple = prefs.simple) {
   simpleChords = !!simple;
-  const lines = cleanText(text).replace(/\t/g, '    ').split('\n');
+  const lines = stripTabs(text).replace(/\t/g, '    ').split('\n');
   const out = [];
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
     const type = classify(line);
     if (type === 'blank') { out.push('<div class="ln blank"></div>'); continue; }
-    if (type === 'tab') { // junta as linhas da tablatura num bloco só (rola de lado junto, sem quebrar)
-      const block = [line];
-      while (i + 1 < lines.length && classify(lines[i + 1]) === 'tab') block.push(lines[++i]);
-      if (showChords) out.push(`<div class="ln tab">${esc(block.join('\n'))}</div>`);
-      continue;
-    }
+    if (type === 'tab') continue;
     if (type === 'section') {
       out.push(`<div class="ln sec">${esc(line.trim().replace(/^\[|\]$/g, '').replace(/:$/, ''))}</div>`);
       continue;
@@ -1657,6 +1670,10 @@ function viewEdit(id) {
     $('#pv').innerHTML = c.trim() ? renderSong(c, 0, false, true) : '<span class="muted">A cifra aparece aqui.</span>';
   };
   form.content.oninput = pv;
+  form.content.addEventListener('paste', () => setTimeout(() => {
+    if (!hasTabs(form.content.value)) return;
+    form.content.value = stripTabs(form.content.value); pv(); toast('Tablaturas removidas');
+  }, 0));
   pv();
 
   // nome e artista pelo link (YouTube com a chave do ministério; Spotify sem chave)
@@ -1696,6 +1713,8 @@ function viewEdit(id) {
     e.preventDefault();
     const data = Object.fromEntries(new FormData(form));
     for (const k in data) data[k] = data[k].trim ? (k === 'content' ? cleanText(data[k]).replace(/\s+$/, '') : data[k].trim()) : data[k];
+    const hadTabs = hasTabs(data.content);
+    if (hadTabs) { data.content = stripTabs(data.content); toast('Tablaturas removidas'); }
     if (!data.key) data.key = detectKey(data.content);
     const link = cleanListenLink(data.link);
     delete data.link;
