@@ -619,6 +619,7 @@ function setShareText(st, team) {
     const k = songKey(s, it.tp);
     lines.push(`${i + 1}. ${s.title}${k ? ` (${k})` : ''}${s.artist ? ' — ' + s.artist : ''}`);
     if (it.note) lines.push(`   📝 ${it.note}`);
+    if (st.remote && s.remote) lines.push(`   🎸 Cifra: ${APP_URL}#/song/${s.id}?set=${st.id}&i=${i}`);
     if (listenLink(s)) lines.push(`   ${listenIcon(listenLink(s))} ${listenLink(s)}`);
   });
   const people = (team || []).filter(p => p.status !== 'declined');
@@ -1266,7 +1267,17 @@ function viewSongs() {
 // ============================================================ visualizar cifra
 function viewSong(id, q) {
   const song = getSong(id);
-  if (!song) { location.hash = '#/songs'; return; }
+  if (!song) {
+    // veio de um link (WhatsApp) e a música ainda não chegou neste aparelho: busca antes de desistir
+    if (inMinistry() && viewSong.tried !== id) {
+      viewSong.tried = id;
+      view.innerHTML = '<p class="muted" style="padding:20px">Buscando a cifra…</p>';
+      syncSongs().catch(() => {}).then(() => { if (location.hash.startsWith('#/song/' + id)) route(); });
+      return;
+    }
+    toast(cloud.user ? 'Cifra não encontrada' : 'Entre na sua conta para ver as cifras do ministério');
+    location.hash = cloud.user ? '#/songs' : '#/conta'; return;
+  }
   const setId = q.get('set');
   const set = setId ? getSet(setId) : null;
   const pos = set ? Number(q.get('i') || 0) : -1;
