@@ -1623,6 +1623,14 @@ function setPlaylist(st) {
   return { ids, missing, url: ids.length ? 'https://www.youtube.com/watch_videos?video_ids=' + ids.slice(0, 50).join(',') : '' };
 }
 
+// "ABRAÇA -ME" / "galileu" -> "Abraça-me" / "Galileu" (só mexe se estiver tudo maiúsculo ou tudo minúsculo)
+const SMALL_WORDS = new Set(['a', 'o', 'as', 'os', 'e', 'de', 'da', 'do', 'das', 'dos', 'em', 'na', 'no', 'nas', 'nos', 'ao', 'aos', 'à', 'às', 'por', 'pra', 'pro', 'com']);
+function niceTitle(t) {
+  t = String(t || '').replace(/\s+/g, ' ').replace(/\s*-\s*(me|te|se|nos|vos|lo|la|los|las|lhe|lhes)\b/gi, '-$1').trim();
+  if (!t || (t !== t.toUpperCase() && t !== t.toLowerCase())) return t;
+  return t.toLowerCase().split(' ').map((w, i) => (i && SMALL_WORDS.has(w) ? w
+    : w.split('-').map((p, j) => (j ? p : p.charAt(0).toUpperCase() + p.slice(1))).join('-'))).join(' ');
+}
 function viewEdit(id) {
   const existing = id ? getSong(id) : null;
   if (id && !existing) { location.hash = '#/songs'; return; }
@@ -1726,6 +1734,7 @@ function viewEdit(id) {
     for (const k in data) data[k] = data[k].trim ? (k === 'content' ? cleanText(data[k]).replace(/\s+$/, '') : data[k].trim()) : data[k];
     const hadTabs = hasTabs(data.content);
     if (hadTabs) { data.content = stripTabs(data.content); toast('Tablaturas removidas'); }
+    data.title = niceTitle(data.title); data.artist = niceTitle(data.artist);
     if (!data.key) data.key = detectKey(data.content);
     const link = cleanListenLink(data.link);
     delete data.link;
