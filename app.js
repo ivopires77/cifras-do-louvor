@@ -445,7 +445,7 @@ const PROFILE_INFO = {
   'Violão': ['🎸', 'Cifras no tom do culto, com capotraste'],
   Teclado: ['🎹', 'Cifras no tom do culto'],
   Baixo: ['🎸', 'Cifras no tom do culto'],
-  Guitarra: ['🎸', 'Cifras no tom do culto'],
+  Guitarra: ['🎸', 'Cifras no tom do culto, com capotraste'],
   Bateria: ['🥁', 'Letra, BPM e metrônomo'],
   Sonoplastia: ['🎚️', 'Ordem das músicas e letras'],
 };
