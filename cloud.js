@@ -301,7 +301,7 @@ const eventToSet = (ev, rows, local, mine) => {
   return {
     id: ev.id, remote: true, mine: mine || local?.mine || [], // mine: minhas funções neste culto
 
-    name: ev.title, date: localDate(new Date(ev.starts_at)), notes: ev.notes || '',
+    name: ev.title, date: localDate(new Date(ev.starts_at)), notes: ev.notes || '', message: ev.message || '',
     startsAt: ev.starts_at, published: ev.published,
     arrivalAt: ev.arrival_at, rehearsalAt: ev.rehearsal_at, youtube: ev.youtube_playlist, spotify: ev.spotify_playlist,
     readyAt: ev.songs_ready_at || null,
@@ -347,7 +347,7 @@ async function cloudSaveSet(st) {
     const s = db.songs.find(x => x.id === it.songId);
     if (s && !s.remote) await cloudUploadSong(s);
   }
-  const row = { ministry_id: cloud.ministry.id, title: st.name || 'Culto', notes: st.notes || '', starts_at: setStartsAt(st) };
+  const row = { ministry_id: cloud.ministry.id, title: st.name || 'Culto', notes: st.notes || '', message: st.message || '', starts_at: setStartsAt(st) };
   let ev;
   if (st.remote) {
     const r = await cloud.sb.from('events').update(row).eq('id', st.id).select().single();
@@ -392,6 +392,8 @@ async function cloudSaveSetSongs(st) {
   }
   const n = await cloud.sb.rpc('set_event_notes', { p_event: st.id, p_notes: st.notes || '' });
   if (n.error) throw n.error;
+  const m = await cloud.sb.rpc('set_event_message', { p_event: st.id, p_message: st.message || '' });
+  if (m.error) throw m.error;
   rows.sort((a, b) => a.position - b.position).forEach((r, i) => { if (st.items[i]) st.items[i].rowId = r.id; });
   saveDB();
   return st;

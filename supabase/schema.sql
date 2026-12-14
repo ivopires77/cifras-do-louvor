@@ -537,3 +537,16 @@ create table public.birthday_sent (
 alter table public.birthday_sent enable row level security;
 revoke all on public.birthday_sent from anon, authenticated;
 grant all on public.birthday_sent to service_role;
+
+-- =============================================================== observação do culto (vai no fim da mensagem do WhatsApp)
+alter table public.events add column if not exists message text not null default '';
+
+create or replace function public.set_event_message(p_event uuid, p_message text)
+returns void language plpgsql security definer set search_path = public as $$
+begin
+  if not (is_event_minister(p_event) or is_leader(event_ministry(p_event))) then raise exception 'not allowed'; end if;
+  update events set message = left(coalesce(p_message, ''), 2000) where id = p_event;
+end $$;
+
+revoke execute on function public.set_event_message(uuid, text) from public, anon;
+grant execute on function public.set_event_message(uuid, text) to authenticated;

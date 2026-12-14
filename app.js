@@ -634,6 +634,7 @@ function setShareText(st, team) {
   const auto = st.youtube ? '' : setPlaylist(st).url;
   if (st.youtube || auto) lines.push('', `▶️ Playlist: ${st.youtube || auto}`);
   if (st.remote) lines.push('', `📱 No app: ${APP_URL}#/set/${st.id}`);
+  if ((st.message || '').trim()) lines.push('', `📌 *Observação:* ${st.message.trim()}`);
   return lines.join('\n');
 }
 const whatsUrl = text => 'https://wa.me/?text=' + encodeURIComponent(text);
@@ -1840,7 +1841,8 @@ function viewSet(id) {
         <label class="field">Nome<input id="stName" value="${esc(st.name)}" ${ro}></label>
         <label class="field">Data<input id="stDate" type="date" value="${esc(st.date)}" ${ro}></label>
       </div>
-      ${canEdit || st.notes ? `<label class="field">${isSetMinister(st) ? 'Roteiro (ordem, falas, repetições…)' : 'Observações (escala, ensaio…)'}<textarea id="stNotes" rows="${isSetMinister(st) ? 3 : 2}" ${canEdit ? '' : 'readonly'}>${esc(st.notes)}</textarea></label>` : ''}
+      ${canEdit || st.notes ? `<label class="field">📝 Roteiro (ordem, falas, repetições…)<textarea id="stNotes" rows="2" ${canEdit ? '' : 'readonly'}>${esc(st.notes)}</textarea></label>` : ''}
+      ${st.remote && (canEdit || st.message) ? `<label class="field">📌 Observação para a equipe${canEdit ? ' <span class="muted small">(vai no fim da mensagem do WhatsApp)</span>' : ''}<textarea id="stMsg" rows="2" placeholder="ex.: chegar cedo, roupa preta, ensaio na sexta…" ${canEdit ? '' : 'readonly'}>${esc(st.message || '')}</textarea></label>` : ''}
       <div class="row">
         <button class="btn primary" id="playBtn">▶ Abrir repertório</button>
         <button class="btn" id="stageBtn">🎤 Palco</button>
@@ -1877,11 +1879,12 @@ function viewSet(id) {
     }, 1200);
   };
   const persist = () => {
-    st.name = $('#stName').value.trim(); st.date = $('#stDate').value; st.notes = $('#stNotes')?.value || '';
+    st.name = $('#stName').value.trim(); st.date = $('#stDate').value; st.notes = $('#stNotes')?.value || ''; if ($('#stMsg')) st.message = $('#stMsg').value;
     saveDB(); $('#title').textContent = st.name || 'Repertório'; pushCloud();
   };
   if (canMeta) ['stName', 'stDate'].forEach(i => { if ($('#' + i)) $('#' + i).oninput = persist; });
   if (canEdit && $('#stNotes')) $('#stNotes').oninput = persist;
+  if (canEdit && $('#stMsg')) $('#stMsg').oninput = persist;
   // repertório do líder que ainda está só no aparelho: vai para a equipe sozinho
   if ($('#upLine')) cloudUploadSet(st).then(saved => {
     if (!location.hash.startsWith('#/set/' + st.id)) return;
