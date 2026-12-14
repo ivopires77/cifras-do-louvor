@@ -604,7 +604,8 @@ function setShareText(st, team) {
     }
   }
   if (st.notes) lines.push('', st.notes);
-  if (st.youtube) lines.push('', `▶️ Playlist: ${st.youtube}`);
+  const auto = st.youtube ? '' : setPlaylist(st).url;
+  if (st.youtube || auto) lines.push('', `▶️ Playlist: ${st.youtube || auto}`);
   if (st.remote) lines.push('', `📱 No app: ${APP_URL}#/set/${st.id}`);
   return lines.join('\n');
 }
@@ -801,6 +802,26 @@ function openTimes(st, after = drawMinister) {
 }
 
 // ---------------------------------------------------------------- links da playlist do YouTube (líder)
+function openMakePlaylist(st) {
+  const pl = setPlaylist(st);
+  const el = document.createElement('div');
+  el.className = 'picker';
+  el.innerHTML = `<div class="sheet stack">
+    <div class="row"><strong class="grow">🎬 Playlist do culto</strong><button class="icon-btn" data-close aria-label="Fechar">✕</button></div>
+    ${pl.ids.length ? `<p class="muted small" style="margin:0">${pl.ids.length} música(s) na ordem do repertório. Abre no YouTube e toca uma atrás da outra. Lá você pode salvar na sua conta, se quiser.</p>
+      <div class="row"><a class="btn primary grow" href="${esc(pl.url)}" target="_blank" rel="noopener" style="text-decoration:none;text-align:center">▶️ Abrir no YouTube</a>
+      <button class="btn" id="plCopy">📋 Copiar link</button></div>`
+      : '<p class="muted small" style="margin:0">Nenhuma música deste repertório tem link do YouTube ainda. Coloque o link na música (ou use 🔗 Links da playlist) e tente de novo.</p>'}
+    ${pl.missing.length ? `<p class="muted small" style="margin:0">⚠️ Sem vídeo do YouTube (ficam de fora): ${pl.missing.map(esc).join(', ')}</p>` : ''}
+    ${pl.ids.length > 50 ? '<p class="muted small" style="margin:0">O YouTube aceita até 50 vídeos: entraram os 50 primeiros.</p>' : ''}
+    ${pl.ids.length && !st.youtube ? '<p class="muted small" style="margin:0">💬 Esse link já vai junto na mensagem do WhatsApp.</p>' : ''}
+  </div>`;
+  document.body.appendChild(el);
+  el.onclick = e => { if (e.target === el || e.target.closest('[data-close]')) el.remove(); };
+  $('#plCopy', el)?.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(pl.url); toast('Link copiado'); } catch (e) { prompt('Copie o link:', pl.url); }
+  });
+}
 function openYtSync(playlist, after) {
   const el = document.createElement('div');
   el.className = 'picker';
@@ -1542,6 +1563,27 @@ function cleanListenLink(u) {
 }
 const listenLink = s => s.youtube || s.spotify || '';
 const listenIcon = u => (/spotify\./.test(u) ? '🟢' : '▶️');
+// id do vídeo de um link do YouTube (watch, youtu.be, music, shorts)
+function ytVideoId(u) {
+  try {
+    const url = new URL(cleanListenLink(u));
+    let id = '';
+    if (url.hostname === 'youtu.be') id = url.pathname.slice(1);
+    else if (/(^|\.)youtube\.com$/.test(url.hostname)) id = url.searchParams.get('v') || (url.pathname.match(/^\/(shorts|embed|live)\/([^/]+)/) || [])[2] || '';
+    return /^[\w-]{11}$/.test(id) ? id : '';
+  } catch (e) { return ''; }
+}
+// playlist do culto: um link do YouTube que toca as músicas na ordem do repertório (não mexe em nenhuma conta)
+function setPlaylist(st) {
+  const ids = [], missing = [];
+  for (const it of st.items) {
+    const s = getSong(it.songId);
+    if (!s) continue;
+    const id = ytVideoId(s.youtube);
+    if (id) { if (!ids.includes(id)) ids.push(id); } else missing.push(s.title);
+  }
+  return { ids, missing, url: ids.length ? 'https://www.youtube.com/watch_videos?video_ids=' + ids.slice(0, 50).join(',') : '' };
+}
 
 function viewEdit(id) {
   const existing = id ? getSong(id) : null;
@@ -1753,6 +1795,7 @@ function viewSet(id) {
         <button class="btn" id="pdfBtn">📄 PDF</button>
         ${st.youtube ? `<a class="btn" href="${esc(st.youtube)}" target="_blank" rel="noopener" style="text-decoration:none">▶️ Playlist</a>` : ''}
         ${cloud.sb && st.remote && ((isLeader() && st.youtube) || (!isLeader() && isSetMinister(st))) ? '<button class="btn" id="ytSyncBtn">🔗 Links da playlist</button>' : ''}
+        ${st.remote && (isLeader() || isSetMinister(st)) ? '<button class="btn" id="mkPlBtn">🎬 Criar playlist do culto</button>' : ''}
         ${canEdit ? '<button class="btn" id="waBtn">💬 WhatsApp</button>' : ''}
       </div>
       <ul class="list" id="items"></ul>
@@ -1823,6 +1866,7 @@ function viewSet(id) {
   }));
   $('#timesBtn')?.addEventListener('click', () => openTimes(st, drawTeam));
   $('#ytSyncBtn')?.addEventListener('click', () => openYtSync(st.youtube, route));
+  $('#mkPlBtn')?.addEventListener('click', () => openMakePlaylist(st));
   $('#waBtn')?.addEventListener('click', () => {
     if (!st.items.length && !lastTeam.length) { toast('Monte o time ou adicione músicas primeiro'); return; }
     window.open(whatsUrl(setShareText(st, lastTeam)), '_blank');
