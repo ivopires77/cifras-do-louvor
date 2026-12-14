@@ -91,6 +91,10 @@ main { max-width: 900px; margin: 0 auto; padding: 14px; }
   text-decoration: none; cursor: pointer;
 }
 .item .info { flex: 1; min-width: 0; }
+.song-li { display: flex; align-items: stretch; gap: 8px; }
+.song-li .item { flex: 1; min-width: 0; }
+.listen-btn { flex: none; width: 52px; display: flex; align-items: center; justify-content: center; font-size: 1.3rem; text-decoration: none; background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); }
+.listen-btn:active { transform: scale(.96); }
 .item .t { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .item .s { color: var(--muted); font-size: .85rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .item .num { color: var(--muted); font-variant-numeric: tabular-nums; min-width: 1.4em; text-align: right; }
@@ -144,6 +148,7 @@ textarea.code { font-family: var(--mono); font-size: 14px; line-height: 1.45; mi
 .song .ln.sec { color: var(--section); font-weight: 700; margin-top: .4em; font-size: .9em; text-transform: uppercase; letter-spacing: .04em; }
 .song .ln.cl { white-space: pre; font-family: var(--mono); overflow-x: auto; }
 .song .ln.pr { white-space: normal; margin-top: .15em; }
+.song .ln.tab { white-space: pre; font-family: var(--mono); font-size: .82em; line-height: 1.25; overflow-x: auto; color: var(--chord, inherit); margin: .2em 0; -webkit-overflow-scrolling: touch; }
 .song .sg { display: inline-block; vertical-align: bottom; white-space: pre; }
 .song .sg .c { display: block; min-height: 1.3em; font-family: var(--mono); font-size: .9em; }
 .song .sg .c:not(:empty) { padding-right: .5ch; }
@@ -273,6 +278,7 @@ body.song-mode .toast { bottom: calc(150px + env(safe-area-inset-bottom)); }
   body.printing #printArea { display: block; }
   .song { font-size: 12pt; }
   .song .ln.cl { overflow: visible; }
+  .song .ln.tab { overflow: visible; white-space: pre-wrap; }
   .song .ln.sec { border-bottom: 1px solid #ccc; }
   .song-head h2 { font-size: 18pt; }
   .p-song { break-before: page; }

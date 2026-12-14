@@ -124,8 +124,15 @@ function detectKey(text) {
 }
 
 // ============================================================ renderização da cifra
+// linha de tablatura: "E|---3---|", "e|--0--2--|", "|---5h7---|", "B --3--5--"
+const TAB_RE = /^\s*(?:[A-Ga-g][#b]?\s*)?[|:]?[-–—|:0-9hpbrxsv\/\\~^().*=\s]*$/;
+function isTabLine(line) {
+  const t = line.trim();
+  return t.length >= 6 && TAB_RE.test(t) && (t.match(/[-–—]/g) || []).length >= 4 && /[|]|-{3}/.test(t);
+}
 function classify(line) {
   if (!line.trim()) return 'blank';
+  if (isTabLine(line)) return 'tab';
   const br = line.match(/^\s*\[([^\]]+)\]\s*$/);
   if (br) return isChordToken(br[1].trim()) ? 'inline' : 'section';
   if (isChordLine(line)) return 'chords';
@@ -210,6 +217,12 @@ function renderSong(text, semis, flats, showChords, simple = prefs.simple) {
     const line = lines[i];
     const type = classify(line);
     if (type === 'blank') { out.push('<div class="ln blank"></div>'); continue; }
+    if (type === 'tab') { // junta as linhas da tablatura num bloco só (rola de lado junto, sem quebrar)
+      const block = [line];
+      while (i + 1 < lines.length && classify(lines[i + 1]) === 'tab') block.push(lines[++i]);
+      if (showChords) out.push(`<div class="ln tab">${esc(block.join('\n'))}</div>`);
+      continue;
+    }
     if (type === 'section') {
       out.push(`<div class="ln sec">${esc(line.trim().replace(/^\[|\]$/g, '').replace(/:$/, ''))}</div>`);
       continue;
@@ -1226,10 +1239,11 @@ function viewSongs() {
       norm(s.title).includes(q) || norm(s.artist).includes(q) || norm(s.tags).includes(q) || norm(s.content).includes(q));
     $('#songList').innerHTML = songs.length ? songs.map(s => {
       const flats = useFlats(s, s.tp || 0);
-      return `<li><a class="item" href="#/song/${s.id}">
+      const ln = listenLink(s);
+      return `<li class="song-li"><a class="item" href="#/song/${s.id}">
         <div class="info"><div class="t">${esc(s.title)}</div><div class="s">${inMinistry() && !s.remote ? '📱 só neste aparelho · ' : ''}${esc(s.artist || '—')}</div></div>
         ${s.key ? `<span class="badge">${esc(transposeKey(s.key, s.tp || 0, flats))}</span>` : ''}
-      </a></li>`;
+      </a>${ln ? `<a class="listen-btn" href="${esc(ln)}" target="_blank" rel="noopener" title="Ouvir" aria-label="Ouvir ${esc(s.title)}">${listenIcon(ln)}</a>` : ''}</li>`;
     }).join('') : `<li class="empty">${db.songs.length ? 'Nenhuma música encontrada.' : 'Nenhuma música ainda. Toque em + para adicionar.'}</li>`;
   };
   input.oninput = draw;
