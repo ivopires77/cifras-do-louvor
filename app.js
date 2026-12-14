@@ -846,6 +846,8 @@ async function openTeam(st, after) {
   rows.filter(r => r.roster_id).forEach(r => { (picked[r.function] ||= new Set()).add(r.roster_id); });
   const status = Object.fromEntries(rows.map(r => [r.roster_id || r.user_id, r.status]));
   const mark = id => ({ confirmed: ' ✓', declined: ' ✕' }[status[id]] || '');
+  // desmarque para montar o time antes de fechar a escala, sem mandar aviso (fica lembrado por culto)
+  let warn = !localStorage.getItem('cifras.unwarned.' + st.id);
   const draw = () => {
     const total = new Set(Object.values(picked).flatMap(x => [...x])).size;
     $('.sheet', el).innerHTML = `
@@ -858,10 +860,16 @@ async function openTeam(st, after) {
         return `<div class="tp-fn"><div class="tp-h">${pIcon(f)} ${esc(f)}${picked[f].size ? ` <span class="muted small">· ${picked[f].size}</span>` : ''}</div>
           <div class="chips">${people.map(r => `<button class="chip check${picked[f].has(r.id) ? ' on' : ''}${away[r.id] ? ' away' : ''}" data-f="${esc(f)}" data-r="${r.id}">${away[r.id] ? '⛔ ' : ''}${esc(r.name)}${picked[f].has(r.id) ? mark(r.id) : ''}${r.user_id ? '' : ' <span class="muted small">(sem app)</span>'}</button>`).join('')}</div></div>`;
       }).join('')}</div>
+      <label class="tm-warn"><input type="checkbox" id="tmWarn" ${warn ? 'checked' : ''}> Avisar no celular quem eu escalar agora</label>
       <p class="msg" id="tmMsg"></p>
-      <button class="btn primary" id="tmSave" style="width:100%">Salvar escala e avisar</button>`;
+      <button class="btn primary" id="tmSave" style="width:100%">${warn ? 'Salvar escala e avisar' : 'Salvar time (sem avisar)'}</button>`;
   };
   draw();
+  $('.sheet', el).addEventListener('change', e => {
+    if (e.target.id !== 'tmWarn') return;
+    warn = e.target.checked;
+    $('#tmSave', el).textContent = warn ? 'Salvar escala e avisar' : 'Salvar time (sem avisar)';
+  });
   $('.sheet', el).addEventListener('click', e => {
     const b = e.target.closest('[data-r]');
     if (b) {
@@ -879,12 +887,20 @@ async function openTeam(st, after) {
       const picks = Object.entries(picked).flatMap(([f, ids]) => [...ids].map(id => ({ roster_id: id, user_id: byId[id]?.user_id || null, function: f })))
         .concat(extra.map(r => ({ roster_id: null, user_id: r.user_id, function: r.function })));
       const added = await cloudSaveTeam(st.id, picks);
+      // quem entrou no time sem aviso é avisado quando a escala for salva com aviso
+      const pendKey = 'cifras.unwarned.' + st.id;
+      const inTeam = new Set(picks.map(x => x.user_id).filter(Boolean));
+      const pend = [...new Set([...JSON.parse(localStorage.getItem(pendKey) || '[]'), ...added])].filter(u => inTeam.has(u));
       let warned = 0;
-      try { const r = await cloudNotifyScaled(st.id, added); warned = (r?.sent || []).filter(x => x.ok).length; } catch (err) { /* aviso é extra */ }
+      if (!warn) localStorage.setItem(pendKey, JSON.stringify(pend));
+      else {
+        try { const r = await cloudNotifyScaled(st.id, pend); warned = (r?.sent || []).filter(x => x.ok).length; } catch (err) { /* aviso é extra */ }
+        localStorage.removeItem(pendKey);
+      }
       localStorage.removeItem('cifras.next');
       await syncSets().catch(() => {}); // atualiza quem ministra (mine)
       el.remove();
-      toast(added.length ? `Escala salva · ${warned} de ${added.length} avisado(s) no celular` : 'Escala salva');
+      toast(!warn ? 'Time salvo · ninguém foi avisado ainda' : pend.length ? `Escala salva · ${warned} de ${pend.length} avisado(s) no celular` : 'Escala salva');
       after && after();
     });
   });

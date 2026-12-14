@@ -402,3 +402,7 @@ body.stage #view { max-width: none; padding: 0 18px calc(40vh + env(safe-area-in
 .sw-dot { width: 18px; height: 18px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 3px var(--surface); }
 .sw-dot[data-palette="ambar"] { --accent: #f5b942; --surface: #1d2029; }
 div.field { display: flex; flex-direction: column; gap: 4px; font-size: .85rem; color: var(--muted); }
+.grid2 > * { min-width: 0; }
+.grid2 input[type="date"] { min-width: 0; width: 100%; -webkit-appearance: none; appearance: none; }
+.tm-warn { display: flex; align-items: center; gap: 8px; margin: 10px 0 6px; font-size: .9rem; color: var(--muted); }
+.tm-warn input { width: 20px; height: 20px; }
