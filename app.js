@@ -624,7 +624,10 @@ function learnMinisterKey(min, it) {
   const s = getSong(it.songId);
   if (!s || !s.remote || !s.key) return Promise.resolve(false);
   const k = transposeKey(s.key, it.tp || 0, useFlats(s, it.tp || 0));
-  if (ministerKey(s.id, min.roster) === k) return Promise.resolve(false);
+  const old = ministerKey(s.id, min.roster);
+  if (old === k) return Promise.resolve(false);
+  // já tinha um tom guardado: pergunta se a troca é só para este culto
+  if (old && !confirm(`Guardar ${k} como o tom de ${min.name} em "${s.title}"?\n\nOK: sim, daqui pra frente\nCancelar: só neste culto (o tom guardado continua ${old})`)) return Promise.resolve(false);
   return cloudSetMinisterKey(s.id, min.roster, min.name, k).then(() => true).catch(() => false);
 }
 
