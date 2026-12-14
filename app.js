@@ -384,6 +384,21 @@ function route() {
 }
 window.addEventListener('hashchange', route);
 
+// iPhone: depois que o teclado fecha, o Safari às vezes deixa a página deslocada — o menu de baixo some
+// e não dá para rolar até o fim. Força o navegador a recalcular a tela quando o teclado fecha.
+const fixViewport = () => setTimeout(() => {
+  const a = document.activeElement;
+  if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) return; // ainda digitando
+  window.scrollTo(window.scrollX, window.scrollY);
+  document.body.style.minHeight = '100.1%';
+  requestAnimationFrame(() => { document.body.style.minHeight = ''; });
+}, 120);
+document.addEventListener('focusout', fixViewport);
+if (window.visualViewport) {
+  let vh = visualViewport.height;
+  visualViewport.addEventListener('resize', () => { if (visualViewport.height > vh + 80) fixViewport(); vh = visualViewport.height; });
+}
+
 // ============================================================ início: versículo do dia + próxima escala
 // Bíblia Portuguesa Mundial (domínio público), via bible-api.com
 const VERSES = [

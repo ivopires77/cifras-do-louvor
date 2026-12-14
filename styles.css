@@ -30,7 +30,7 @@
 
 * { box-sizing: border-box; }
 html, body { margin: 0; background: var(--bg); color: var(--text); font-family: var(--font); }
-body { padding-bottom: calc(64px + env(safe-area-inset-bottom)); -webkit-tap-highlight-color: transparent; }
+body { padding-bottom: calc(84px + env(safe-area-inset-bottom)); -webkit-tap-highlight-color: transparent; }
 body.song-mode { padding-bottom: calc(120px + env(safe-area-inset-bottom)); }
 button, input, select, textarea { font: inherit; color: inherit; }
 a { color: inherit; }
@@ -406,3 +406,5 @@ div.field { display: flex; flex-direction: column; gap: 4px; font-size: .85rem; 
 .grid2 input[type="date"] { min-width: 0; width: 100%; -webkit-appearance: none; appearance: none; }
 .tm-warn { display: flex; align-items: center; gap: 8px; margin: 10px 0 6px; font-size: .9rem; color: var(--muted); }
 .tm-warn input { width: 20px; height: 20px; }
+/* iPhone: campo com letra menor que 16px faz o Safari dar zoom na tela ao digitar */
+@media (max-width: 700px) { input, select, textarea, textarea.code { font-size: 16px !important; } }
