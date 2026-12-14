@@ -816,12 +816,13 @@ function openYtSync(playlist, after) {
   const go = () => busy($('#yGo', el), $('#yMsg', el), async () => {
     const r = await cloudYoutubePreview($('#yPl', el).value);
     const same = m => m.current.includes(m.video_id);
-    const opts = r.songs.slice().sort((a, b) => a.title.localeCompare(b.title))
+    const lead = r.leader !== false; // quem ministra só preenche link que ainda falta
+    const opts = r.songs.filter(x => lead || !x.has).sort((a, b) => a.title.localeCompare(b.title))
       .map(x => `<option value="${esc(x.id)}">${esc(x.title)}${x.has ? ' (já tem link)' : ''}</option>`).join('');
     $('#yRes', el).innerHTML = `
       <p class="muted small" style="margin:0">${r.total} vídeo(s) na playlist · ${r.matches.length} música(s) reconhecida(s) pelo nome.</p>
-      ${r.matches.map(m => `<label class="yt-row"><input type="checkbox" data-s="${esc(m.song_id)}" data-v="${esc(m.video_id)}" ${same(m) ? 'disabled' : m.current ? '' : 'checked'}>
-        <span><strong>${esc(m.song_title)}</strong><br><span class="muted small">▶️ ${esc(m.video_title)}${m.channel ? ' · ' + esc(m.channel) : ''}${same(m) ? ' · já está salvo' : m.current ? ' · troca o link atual' : ''}</span></span></label>`).join('')}
+      ${r.matches.map(m => `<label class="yt-row"><input type="checkbox" data-s="${esc(m.song_id)}" data-v="${esc(m.video_id)}" ${same(m) || (m.current && !lead) ? 'disabled' : m.current ? '' : 'checked'}>
+        <span><strong>${esc(m.song_title)}</strong><br><span class="muted small">▶️ ${esc(m.video_title)}${m.channel ? ' · ' + esc(m.channel) : ''}${same(m) ? ' · já está salvo' : m.current ? (lead ? ' · troca o link atual' : ' · já tem link (só o líder troca)') : ''}</span></span></label>`).join('')}
       ${r.rest.length ? `<p class="muted small" style="margin:8px 0 0">Não reconheci estes. Escolha a música de cada um, se quiser:</p>
         ${r.rest.map(v => `<label class="field small">▶️ ${esc(v.title)}<select data-v="${esc(v.video_id)}"><option value="">— deixar sem —</option>${opts}</select></label>`).join('')}` : ''}
       ${r.total ? '<button class="btn primary" id="ySave">Salvar links</button>' : ''}`;
@@ -1751,7 +1752,7 @@ function viewSet(id) {
         ${canEdit ? '<button class="btn" id="addBtn">+ Adicionar música</button>' : ''}
         <button class="btn" id="pdfBtn">📄 PDF</button>
         ${st.youtube ? `<a class="btn" href="${esc(st.youtube)}" target="_blank" rel="noopener" style="text-decoration:none">▶️ Playlist</a>` : ''}
-        ${st.youtube && isLeader() && cloud.sb ? '<button class="btn" id="ytSyncBtn">🔗 Links da playlist</button>' : ''}
+        ${cloud.sb && st.remote && ((isLeader() && st.youtube) || (!isLeader() && isSetMinister(st))) ? '<button class="btn" id="ytSyncBtn">🔗 Links da playlist</button>' : ''}
         ${canEdit ? '<button class="btn" id="waBtn">💬 WhatsApp</button>' : ''}
       </div>
       <ul class="list" id="items"></ul>

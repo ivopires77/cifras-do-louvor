@@ -1,4 +1,4 @@
-// Liga o app à API do YouTube (só o líder).
+// Liga o app à API do YouTube. Líder: tudo. Ministrante: lê a playlist e preenche os links que ainda faltam.
 //  - { action: 'status' }            → { key: true/false } se a chave já foi salva
 //  - { action: 'set_key', key }      → testa a chave no YouTube e guarda no cofre (vault)
 //  - { action: 'preview', playlist } → lê a playlist e sugere o vídeo de cada música (pelo nome)
@@ -85,10 +85,19 @@ Deno.serve(async (req) => {
   const token = (req.headers.get('Authorization') || '').replace(/^Bearer\s+/i, '');
   const { data: u } = await admin.auth.getUser(token);
   if (!u?.user) return reply(401, { error: 'Entre na sua conta de novo.' });
-  const { data: lead } = await admin.from('members').select('ministry_id')
-    .eq('user_id', u.user.id).eq('active', true).eq('role', 'leader').limit(1).maybeSingle();
-  if (!lead) return reply(403, { error: 'Só o líder pode ligar o YouTube.' });
-  const ministry = lead.ministry_id;
+  const { data: mems } = await admin.from('members').select('ministry_id, role, functions')
+    .eq('user_id', u.user.id).eq('active', true);
+  const lead = (mems || []).find(m => m.role === 'leader');
+  let mem = lead || (mems || []).find(m => (m.functions || []).includes('Ministrante'));
+  if (!mem && (mems || []).length) { // escalado como ministrante em algum culto
+    const { data: ms } = await admin.from('event_team').select('event_id, events(ministry_id)')
+      .eq('user_id', u.user.id).eq('function', 'Ministrante').limit(1);
+    const mid = (ms?.[0] as { events?: { ministry_id?: string } } | undefined)?.events?.ministry_id;
+    mem = (mems || []).find(m => m.ministry_id === mid);
+  }
+  if (!mem) return reply(403, { error: 'Só o líder ou quem ministra pode usar o YouTube.' });
+  const isLead = !!lead;
+  const ministry = mem.ministry_id;
 
   try {
     if (body.action === 'video' && /spotify\.com/.test(String(body.url || ''))) {
@@ -101,6 +110,7 @@ Deno.serve(async (req) => {
     if (body.action === 'status') return reply(200, { key: !!savedKey });
 
     if (body.action === 'set_key') {
+      if (!isLead) return reply(403, { error: 'Só o líder pode trocar a chave do YouTube.' });
       const key = String(body.key || '').trim();
       if (!/^[A-Za-z0-9_-]{30,60}$/.test(key)) return reply(400, { error: 'Isso não parece uma chave do YouTube (começa com "AIza").' });
       await yt('videos?part=id&id=dQw4w9WgXcQ', key); // testa antes de guardar
@@ -148,7 +158,7 @@ Deno.serve(async (req) => {
         if (best) { used.add(best.video_id); matches.push({ song_id: s.id, song_title: s.title, video_id: best.video_id, video_title: best.title, channel: best.channel, current: s.youtube || '' }); }
       }
       const rest = items.filter(v => !used.has(v.video_id));
-      return reply(200, { total: items.length, matches, rest, songs: (songs || []).map(s => ({ id: s.id, title: s.title, has: !!s.youtube })) });
+      return reply(200, { total: items.length, matches, rest, leader: isLead, songs: (songs || []).map(s => ({ id: s.id, title: s.title, has: !!s.youtube })) });
     }
 
     if (body.action === 'video') {
@@ -177,9 +187,11 @@ Deno.serve(async (req) => {
       let saved = 0;
       for (const p of pairs) {
         if (!VID.test(p?.video_id || '') || typeof p?.song_id !== 'string') continue;
-        const { data, error } = await admin.from('songs')
+        let q = admin.from('songs')
           .update({ youtube: `https://music.youtube.com/watch?v=${p.video_id}`, updated_at: new Date().toISOString() })
-          .eq('id', p.song_id).eq('ministry_id', ministry).select('id');
+          .eq('id', p.song_id).eq('ministry_id', ministry);
+        if (!isLead) q = q.or('youtube.is.null,youtube.eq.'); // quem ministra só preenche o que está vazio
+        const { data, error } = await q.select('id');
         if (error) throw error;
         saved += (data || []).length;
       }
