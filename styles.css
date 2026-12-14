@@ -418,3 +418,11 @@ div.field { display: flex; flex-direction: column; gap: 4px; font-size: .85rem; 
   .grid3 { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) !important; }
   .grid3 > :nth-child(3) { grid-column: 1 / -1; }
 }
+
+/* tom de cada ministro */
+.min-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; color: var(--muted); font-size: .88rem; }
+.min-bar:empty { display: none; }
+.min-bar span { flex: 1 1 200px; }
+.mk-chip { font: inherit; font-size: .85rem; color: var(--text); background: var(--surface-2); border: 1px solid var(--border); border-radius: 999px; padding: 3px 10px; margin: 2px 4px 2px 0; cursor: pointer; }
+.mk-chip b { color: var(--chord); }
+.mk-chip.on { border-color: var(--accent); }

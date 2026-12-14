@@ -550,3 +550,33 @@ end $$;
 
 revoke execute on function public.set_event_message(uuid, text) from public, anon;
 grant execute on function public.set_event_message(uuid, text) to authenticated;
+-- =============================================================== tom de cada ministro em cada música
+create table if not exists public.minister_keys (
+  song_id     uuid not null references public.songs on delete cascade,
+  roster_id   uuid not null references public.roster on delete cascade,
+  ministry_id uuid not null references public.ministries on delete cascade,
+  key         text not null,
+  updated_at  timestamptz not null default now(),
+  primary key (song_id, roster_id)
+);
+alter table public.minister_keys enable row level security;
+drop policy if exists minister_keys_select on public.minister_keys;
+create policy minister_keys_select on public.minister_keys for select using (is_member(ministry_id));
+
+-- grava (ou apaga, com tom vazio) o tom de um ministro: o líder grava de qualquer um; o ministro, o próprio
+create or replace function public.set_minister_key(p_song uuid, p_roster uuid, p_key text)
+returns void language plpgsql security definer set search_path = public as $$
+declare m uuid;
+begin
+  select ministry_id into m from songs where id = p_song;
+  if m is null or not exists (select 1 from roster where id = p_roster and ministry_id = m) then raise exception 'not found'; end if;
+  if not (is_leader(m) or exists (select 1 from roster where id = p_roster and user_id = auth.uid())) then raise exception 'not allowed'; end if;
+  if coalesce(btrim(p_key), '') = '' then
+    delete from minister_keys where song_id = p_song and roster_id = p_roster;
+  else
+    insert into minister_keys (song_id, roster_id, ministry_id, key) values (p_song, p_roster, m, left(btrim(p_key), 8))
+    on conflict (song_id, roster_id) do update set key = excluded.key, updated_at = now();
+  end if;
+end $$;
+revoke execute on function public.set_minister_key(uuid, uuid, text) from public, anon;
+grant execute on function public.set_minister_key(uuid, uuid, text) to authenticated;

@@ -603,6 +603,31 @@ function historyLabel(h) {
 const setTime = st => new Date(st.startsAt || st.date + 'T12:00:00').getTime();
 const songKey = (s, tp) => (s.key ? transposeKey(s.key, tp || 0, useFlats(s, tp || 0)) : '');
 
+// ---------------------------------------------------------------- tom de cada ministro
+const mkeysOf = songId => (db.mkeys || []).filter(x => x.song === songId).sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+const ministerKey = (songId, rosterId) => ((db.mkeys || []).find(x => x.song === songId && x.roster === rosterId) || {}).key || '';
+function semisTo(song, key) { // semitons do tom original até "key" (entre -6 e +5)
+  const a = parseKey(song.key), b = parseKey(key);
+  if (!a || !b) return null;
+  return (((b.idx - a.idx) % 12) + 18) % 12 - 6;
+}
+// quem ministra o culto: o primeiro Ministrante da escala; sem escala ainda, quem está montando (se ministra)
+function setMinisterOf(team) {
+  const p = (team || []).find(x => x.rosterId && x.status !== 'declined' && x.functions.includes('Ministrante'));
+  if (p) return { roster: p.rosterId, name: p.name };
+  if (cloud.myRoster && (cloud.functions || []).includes('Ministrante')) return { roster: cloud.myRoster, name: cloud.myName || 'você' };
+  return null;
+}
+// guarda o tom escolhido no culto como o tom desse ministro (aprende sozinho)
+function learnMinisterKey(min, it) {
+  if (!min || !cloud.sb || !inMinistry()) return Promise.resolve(false);
+  const s = getSong(it.songId);
+  if (!s || !s.remote || !s.key) return Promise.resolve(false);
+  const k = transposeKey(s.key, it.tp || 0, useFlats(s, it.tp || 0));
+  if (ministerKey(s.id, min.roster) === k) return Promise.resolve(false);
+  return cloudSetMinisterKey(s.id, min.roster, min.name, k).then(() => true).catch(() => false);
+}
+
 const APP_URL = 'https://ivopires77.github.io/cifras-do-louvor/';
 function setShareText(st, team) {
   const lines = [`*${st.name}* — ${cap(fmtDay(st.startsAt || st.date + 'T12:00:00'))}`];
@@ -1292,7 +1317,10 @@ function viewSong(id, q) {
     // o tom do repertório do ministério vale para toda a equipe (o líder decide)
     if (item && set.remote && canEditSet(set)) {
       clearTimeout(setSemis.t);
-      setSemis.t = setTimeout(() => saveSetCloud(set).catch(err => toast(cloudError(err))), 1500);
+      setSemis.t = setTimeout(() => {
+        saveSetCloud(set).catch(err => toast(cloudError(err)));
+        learnMinisterKey(set.minRoster || setMinisterOf([]), item); // o tom do culto vira o tom de quem ministra
+      }, 1500);
     }
   };
   const getCapo = () => (item ? item.capo : song.capo) || 0;
@@ -1312,6 +1340,7 @@ function viewSong(id, q) {
       <div class="meta">
         ${song.artist ? `<span>${esc(song.artist)}</span>` : ''}
         <span id="keyInfo"></span>
+        <span id="mkInfo"></span>
         <span id="bpmInfo"></span>
         ${listenLink(song) ? `<a class="listen" href="${esc(listenLink(song))}" target="_blank" rel="noopener">${listenIcon(listenLink(song))} Ouvir</a>` : ''}
         ${db.sets.length ? `<span class="muted small">🕘 ${esc(historyLabel(songHistory(song.id)))}</span>` : ''}
@@ -1406,6 +1435,8 @@ function viewSong(id, q) {
     $('#simpleBtn').disabled = !prefs.showChords;
     $('#speedLbl').textContent = 'vel. ' + prefs.scrollSpeed;
     $('#bpmInfo').textContent = song.bpm ? `♩ ${song.bpm} BPM` : '';
+    const mks = song.key ? mkeysOf(song.id) : [];
+    $('#mkInfo').innerHTML = mks.length ? '🎤 ' + mks.map(x => `<button class="mk-chip${semisTo(song, x.key) === semis ? ' on' : ''}" data-mk="${esc(x.key)}">${esc(x.name)} <b>${esc(x.key)}</b></button>`).join('') : '';
     drawMetro();
   };
 
@@ -1458,6 +1489,13 @@ function viewSong(id, q) {
   });
   const sel = $('#keySel');
   if (sel) sel.onchange = () => { setSemis(Number(sel.value)); draw(); };
+  // tocar no nome do ministro muda a cifra para o tom dele(a)
+  $('#mkInfo').addEventListener('click', e => {
+    const b = e.target.closest('[data-mk]');
+    if (!b) return;
+    const v = semisTo(song, b.dataset.mk);
+    if (v !== null) { setSemis(v); draw(); }
+  });
 
   draw();
   requestWakeLock();
@@ -1854,6 +1892,7 @@ function viewSet(id) {
         ${canEdit ? '<button class="btn" id="waBtn">💬 WhatsApp</button>' : ''}
       </div>
       <ul class="list" id="items"></ul>
+      ${canEdit && st.remote ? '<div class="min-bar" id="minBar"></div>' : ''}
       ${st.remote && canEdit ? `<div class="ready-row">
         <button class="btn ${st.readyAt ? '' : 'primary'}" id="readyBtn">📣 ${st.readyAt ? 'Avisar a equipe de novo' : 'Repertório pronto · avisar a equipe'}</button>
         <span class="muted small" id="readyInfo">${st.readyAt ? '✓ Equipe ' + esc(readyLabel(st)) : 'Cada pessoa escalada recebe as músicas no celular.'}</span>
@@ -1893,6 +1932,21 @@ function viewSet(id) {
   }).catch(() => { if ($('#upLine')) $('#upLine').textContent = '📱 Sem internet: vai para a equipe quando a conexão voltar.'; });
 
   let lastTeam = [];
+  let setMin = canEdit && st.remote ? setMinisterOf([]) : null;
+  const drawMinBar = () => {
+    const el = $('#minBar');
+    if (!el) return;
+    if (!setMin) { el.innerHTML = ''; return; }
+    const diff = st.items.filter(it => { const s = getSong(it.songId); const k = s && ministerKey(s.id, setMin.roster); return k && semisTo(s, k) !== null && semisTo(s, k) !== (it.tp || 0); });
+    const known = st.items.filter(it => ministerKey(it.songId, setMin.roster)).length;
+    el.innerHTML = diff.length
+      ? `<span>🎤 ${diff.length} música(s) fora do tom de <b>${esc(setMin.name)}</b></span><button class="btn sm primary" id="useMinKeys">Usar os tons de ${esc(setMin.name)}</button>`
+      : `<span>🎤 Ministra: <b>${esc(setMin.name)}</b> · ${known ? `${known} música(s) já no tom dele(a)` : 'o tom que você escolher aqui fica guardado para as próximas vezes'}</span>`;
+    $('#useMinKeys')?.addEventListener('click', () => {
+      diff.forEach(it => { it.tp = semisTo(getSong(it.songId), ministerKey(it.songId, setMin.roster)); });
+      saveDB(); drawItems(); pushCloud(); toast(`Tons de ${setMin.name} aplicados`);
+    });
+  };
   const drawTeam = () => {
     if (!st.remote || !$('#setTeam')) return;
     $('#setTimes').innerHTML = [
@@ -1902,6 +1956,7 @@ function viewSet(id) {
     ].join('');
     cloudEventTeam(st.id).then(team => {
       lastTeam = team;
+      if (canEdit) { setMin = setMinisterOf(team); st.minRoster = setMin; drawMinBar(); }
       const el = $('#setTeam');
       if (!el) return;
       const ok = team.filter(p => p.status === 'confirmed').length;
@@ -1953,12 +2008,15 @@ function viewSet(id) {
         <button class="icon-btn" data-rm="${i}" aria-label="Remover">✕</button>` : ''}
       </li>`;
     }).join('') : '<li class="empty">Nenhuma música neste repertório.</li>';
+    drawMinBar();
   };
   $('#items').onchange = e => {
     const sel = e.target.closest('[data-key]');
     if (!sel) return;
-    st.items[sel.dataset.key].tp = Number(sel.value);
+    const it = st.items[sel.dataset.key];
+    it.tp = Number(sel.value);
     saveDB(); pushCloud();
+    learnMinisterKey(setMin, it).then(drawMinBar);
   };
   $('#items').onclick = e => {
     const t = e.target.closest('[data-up],[data-down],[data-rm],[data-open],[data-note]');
@@ -1988,8 +2046,10 @@ function viewSet(id) {
   };
   // quem ministra sem ser líder escolhe só entre as músicas do ministério (as do aparelho não sobem por ele)
   $('#addBtn')?.addEventListener('click', () => openPicker(song => {
-    st.items.push({ songId: song.id, tp: song.tp || 0 });
-    saveDB(); drawItems(); toast(`"${song.title}" adicionada`); pushCloud();
+    const mk = setMin && ministerKey(song.id, setMin.roster);
+    const t = mk ? semisTo(song, mk) : null;
+    st.items.push({ songId: song.id, tp: t ?? (song.tp || 0) });
+    saveDB(); drawItems(); toast(`"${song.title}" adicionada${t !== null ? ` no tom de ${setMin.name} (${mk})` : ''}`); pushCloud();
   }, { onlyRemote: st.remote && !isLeader() }));
   $('#pdfBtn').onclick = () => {
     if (!st.items.length) { toast('Adicione músicas primeiro'); return; }

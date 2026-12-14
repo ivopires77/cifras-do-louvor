@@ -9,7 +9,7 @@ const cloud = Object.assign(
   { sb: null, syncing: false, needBirth: false } // needBirth só vale depois de falar com o servidor: sem internet não bloqueia
 );
 const cloudSave = () => localStorage.setItem(CLOUD_KEY, JSON.stringify({
-  user: cloud.user, firstAccess: cloud.firstAccess, ministry: cloud.ministry, role: cloud.role, functions: cloud.functions, lastSync: cloud.lastSync,
+  user: cloud.user, firstAccess: cloud.firstAccess, ministry: cloud.ministry, role: cloud.role, functions: cloud.functions, lastSync: cloud.lastSync, myRoster: cloud.myRoster, myName: cloud.myName,
 }));
 const inMinistry = () => !!(cloud.user && cloud.ministry);
 const isLeader = () => inMinistry() && cloud.role === 'leader';
@@ -61,7 +61,7 @@ async function cloudRefresh() {
 }
 
 function cloudForget() {
-  cloud.user = null; cloud.firstAccess = false; cloud.needBirth = false; cloud.ministry = null; cloud.role = null; cloud.functions = []; cloud.lastSync = 0;
+  cloud.user = null; cloud.firstAccess = false; cloud.needBirth = false; cloud.ministry = null; cloud.role = null; cloud.functions = []; cloud.lastSync = 0; cloud.myRoster = null; cloud.myName = null; db.mkeys = [];
   cloudSave();
   localStorage.removeItem('cifras.next');
   // músicas do ministério saem do aparelho; as que eram só locais continuam
@@ -130,7 +130,7 @@ async function cloudLeaveMinistry() {
   const { error } = await cloud.sb.from('members').delete()
     .eq('ministry_id', cloud.ministry.id).eq('user_id', cloud.user.id);
   if (error) throw error;
-  cloud.ministry = null; cloud.role = null; cloud.functions = [];
+  cloud.ministry = null; cloud.role = null; cloud.functions = []; cloud.myRoster = null; db.mkeys = [];
   db.songs = db.songs.filter(s => !s.remote);
   db.sets = db.sets.filter(s => !s.remote);
   saveDB(); cloudSave();
@@ -204,7 +204,7 @@ async function cloudEventTeam(eventId) {
   const people = new Map();
   for (const r of data) {
     const key = r.roster_id || r.user_id;
-    if (!people.has(key)) people.set(key, { name: r.roster?.name || names[r.user_id] || '—', functions: [], status: r.status, me: r.user_id === cloud.user.id });
+    if (!people.has(key)) people.set(key, { name: r.roster?.name || names[r.user_id] || '—', rosterId: r.roster_id || null, functions: [], status: r.status, me: r.user_id === cloud.user.id });
     people.get(key).functions.push(r.function);
   }
   const order = f => { const i = FUNCTIONS.indexOf(f); return i < 0 ? 99 : i; };
@@ -242,12 +242,31 @@ async function syncSongs() {
     const local = Object.fromEntries(db.songs.map(s => [s.id, s]));
     const remote = data.map(r => rowToSong(r, local[r.id]));
     db.songs = [...db.songs.filter(s => !s.remote), ...remote];
+    await syncMinisterKeys().catch(() => {}); // tons de cada ministro (se falhar, o resto segue)
     await syncSets();
     cloud.lastSync = Date.now();
     saveDB(); cloudSave();
   } finally {
     cloud.syncing = false;
   }
+}
+
+// ---------------------------------------------------------------- tom de cada ministro
+async function syncMinisterKeys() {
+  const { data, error } = await cloud.sb.from('minister_keys').select('song_id, roster_id, key, roster(name, user_id)').eq('ministry_id', cloud.ministry.id);
+  if (error) throw error;
+  db.mkeys = data.map(r => ({ song: r.song_id, roster: r.roster_id, key: r.key, name: r.roster?.name || '', me: r.roster?.user_id === cloud.user.id }));
+  if (!cloud.myRoster) {
+    const { data: me } = await cloud.sb.from('roster').select('id, name').eq('ministry_id', cloud.ministry.id).eq('user_id', cloud.user.id).maybeSingle();
+    if (me) { cloud.myRoster = me.id; cloud.myName = me.name; cloudSave(); }
+  }
+}
+async function cloudSetMinisterKey(songId, rosterId, name, key) {
+  const { error } = await cloud.sb.rpc('set_minister_key', { p_song: songId, p_roster: rosterId, p_key: key || '' });
+  if (error) throw error;
+  db.mkeys = (db.mkeys || []).filter(x => !(x.song === songId && x.roster === rosterId));
+  if (key) db.mkeys.push({ song: songId, roster: rosterId, key, name, me: rosterId === cloud.myRoster });
+  saveDB();
 }
 
 async function cloudSaveSong(song) {
