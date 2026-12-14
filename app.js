@@ -571,7 +571,7 @@ function setShareText(st, team) {
     st.rehearsalAt ? `🎤 Ensaio ${fmtShort(st.rehearsalAt)} ${fmtTime(st.rehearsalAt)}` : '',
   ].filter(Boolean);
   if (times.length) lines.push(times.join(' · '));
-  lines.push('', '🎵 *Repertório*');
+  if (st.items.length) lines.push('', '🎵 *Repertório*');
   st.items.forEach((it, i) => {
     const s = getSong(it.songId);
     if (!s) return;
@@ -1770,7 +1770,7 @@ function viewSet(id) {
   $('#timesBtn')?.addEventListener('click', () => openTimes(st, drawTeam));
   $('#ytSyncBtn')?.addEventListener('click', () => openYtSync(st.youtube, route));
   $('#waBtn')?.addEventListener('click', () => {
-    if (!st.items.length) { toast('Adicione músicas primeiro'); return; }
+    if (!st.items.length && !lastTeam.length) { toast('Monte o time ou adicione músicas primeiro'); return; }
     window.open(whatsUrl(setShareText(st, lastTeam)), '_blank');
   });
   drawTeam();
