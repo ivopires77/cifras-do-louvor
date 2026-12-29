@@ -3,8 +3,9 @@
 // É uma tranca de tela. Quem protege os dados continuam sendo o login e as regras do banco.
 window.FaceID = (() => {
   const SESSAO = 'cifras.auth';      // onde o Supabase guarda o login
-  const FORA = 30 * 60e3;            // pede de novo depois de meia hora fora do app
-  let op = null, aberta = null, tentativa = null, liberado = false, aparelhoTem = false;
+  const LIBERADA = 'tranca-liberada'; // hora do último reconhecimento, a mesma no Planner e no Finanças (tranca.js)
+  const VALE = 60 * 60e3;            // um reconhecimento vale 1 hora para os quatro apps
+  let op = null, aberta = null, tentativa = null, aparelhoTem = false;
   const nome = /iPhone|iPad|Macintosh/.test(navigator.userAgent) ? 'Face ID' : 'a biometria';
   const ler = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
   const gravar = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* sem espaço */ } };
@@ -14,8 +15,8 @@ window.FaceID = (() => {
   const paraTexto = b => btoa(String.fromCharCode(...new Uint8Array(b)));
   const paraBytes = t => Uint8Array.from(atob(t), c => c.charCodeAt(0));
   const ligado = () => !!ler(chave());
-  const marcar = () => { if (liberado) try { sessionStorage.setItem(chave('.visto'), Date.now()); } catch (e) { /* ignora */ } };
-  const vistoAgora = () => { try { const d = Date.now() - Number(sessionStorage.getItem(chave('.visto')) || 0); return d >= 0 && d < FORA; } catch (e) { return false; } };
+  const liberar = () => gravar(LIBERADA, Date.now());
+  const valendo = () => { const d = Date.now() - Number(ler(LIBERADA) || 0); return d >= 0 && d < VALE; };
   const repintar = () => document.querySelectorAll('face-id').forEach(c => c.pintar());
 
   async function ligar() {
@@ -27,7 +28,7 @@ window.FaceID = (() => {
       authenticatorSelection: { authenticatorAttachment: 'platform', residentKey: 'preferred', userVerification: 'required' }, timeout: 60000 } });
     gravar(chave('.aparelho'), aparelho);
     gravar(chave(), paraTexto(c.rawId));
-    liberado = true; marcar(); repintar();
+    liberar(); repintar();
   }
   const desligar = () => { if (op) { apagar(chave()); repintar(); } };
 
@@ -41,8 +42,7 @@ window.FaceID = (() => {
   }
 
   function trancar() {
-    if (aberta || !ligado() || !ler(SESSAO)) return;
-    liberado = false;
+    if (aberta || !ligado() || !ler(SESSAO) || valendo()) return;
     const d = aberta = document.createElement('dialog');
     d.className = `faceid ${op.app}`;
     d.setAttribute('aria-label', 'Entrar no app');
@@ -56,7 +56,7 @@ window.FaceID = (() => {
         if (!sozinho && e.name !== 'AbortError') recado.textContent = 'Não reconheci. Tente de novo.';
         return;
       }
-      liberado = true; marcar(); aberta = null; d.remove();
+      liberar(); aberta = null; d.remove();
     };
     d.querySelector('.f-entrar').onclick = () => tentar(false);
     senha.onclick = async () => {
@@ -84,7 +84,7 @@ window.FaceID = (() => {
       const mostra = op && op.logado() && (on ? ajustes : aparelhoTem && (ajustes && this.getAttribute('ajustes') !== 'depois' || ajustes === !!ler(chave('.depois'))));
       this.hidden = !mostra;
       if (!mostra) { this.innerHTML = ''; return; }
-      this.innerHTML = `<div class="f-cartao"><b>Entrar com ${nome}</b><p>${on ? `Ligado neste aparelho. O app pede ${nome} ao abrir.` : `Proteja o app: ao abrir, ele pede ${nome}. O celular vai oferecer salvar uma chave de acesso, é só continuar.`}</p>
+      this.innerHTML = `<div class="f-cartao"><b>Entrar com ${nome}</b><p>${on ? `Ligado neste aparelho. Depois de confirmar, fica liberado por 1 hora.` : `Proteja o app: ao abrir, ele pede ${nome}. O celular vai oferecer salvar uma chave de acesso, é só continuar.`}</p>
         <p class="f-erro" role="status"></p>
         <div>${on ? '<button type="button" data-f="desligar">Desligar</button>' : `<button type="button" class="f-sim" data-f="ligar">Ativar</button>${ajustes ? '' : '<button type="button" data-f="depois">Agora não</button>'}`}</div></div>`;
       this.onclick = async e => {
@@ -123,15 +123,9 @@ face-id{display:block}face-id[hidden]{display:none}
     document.head.append(estilo);
     customElements.define('face-id', Cartao);
     window.PublicKeyCredential?.isUserVerifyingPlatformAuthenticatorAvailable?.().then(t => { aparelhoTem = t; repintar(); }).catch(() => {});
-    // recarregar (ex.: versão nova) não pede de novo
-    if (vistoAgora()) { liberado = true; marcar(); } else if (ligado() && ler(SESSAO)) trancar(); else liberado = true;
-    let saiu = 0;
-    document.addEventListener('visibilitychange', () => {
-      if (document.hidden) { saiu = Date.now(); marcar(); return; }
-      // no palco e no púlpito nunca interrompe
-      if (saiu && Date.now() - saiu >= FORA && !op.ocupado()) trancar();
-    });
-    window.addEventListener('pagehide', marcar);
+    trancar();
+    // no palco e no púlpito nunca interrompe
+    document.addEventListener('visibilitychange', () => { if (!document.hidden && !op.ocupado()) trancar(); });
   }
   return { iniciar, desligar, repintar };
 })();
