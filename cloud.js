@@ -93,7 +93,7 @@ async function teamAccess(body) {
   try { msg = (await error.context.json()).error; } catch (e) { /* sem corpo */ }
   throw msg ? Object.assign(new Error(msg), { friendly: true }) : error;
 }
-const cloudCreateAccess = (rosterId, password, again) => teamAccess({ action: again ? 'reset' : 'create', roster_id: rosterId, password });
+const cloudCreateAccess = (rosterId, password, again) => teamAccess({ action: again === 'recover' ? 'recover' : again ? 'reset' : 'create', roster_id: rosterId, password });
 const cloudPendingAccess = async () => (await teamAccess({ action: 'pending', ministry_id: cloud.ministry.id })).pending;
 async function cloudCompleteAccess(email, birthDate, password) {
   await teamAccess({ action: 'complete', email, birth_date: birthDate, password });
@@ -103,6 +103,18 @@ async function cloudCompleteAccess(email, birthDate, password) {
     if (r.error) throw r.error;
   }
   await cloudRefresh();
+}
+async function cloudMyBirth() {
+  const { data } = await cloud.sb.from('member_private').select('birth_date').eq('user_id', cloud.user.id).maybeSingle();
+  return data?.birth_date || '';
+}
+async function cloudChangePassword(password) {
+  const { error } = await cloud.sb.auth.updateUser({ password });
+  if (error) {
+    if (error.code === 'same_password') throw Object.assign(new Error('A senha nova precisa ser diferente da atual.'), { friendly: true });
+    if (error.code === 'weak_password') throw Object.assign(new Error('Senha fraca demais. Use outra.'), { friendly: true });
+    throw error;
+  }
 }
 async function cloudSaveBirth(birthDate) {
   const { error } = await cloud.sb.from('member_private').insert({ user_id: cloud.user.id, birth_date: birthDate });

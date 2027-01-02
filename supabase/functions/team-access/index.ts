@@ -3,6 +3,7 @@
 //  pending  -> o líder vê quem ainda não fez o primeiro acesso
 //  reset    -> o líder gera outra senha provisória para quem ainda não fez o primeiro acesso
 //  complete -> a pessoa, no primeiro acesso, informa e-mail, nascimento e nova senha
+//  recover  -> o líder gera uma senha provisória para quem esqueceu a senha (a pessoa cria outra ao entrar)
 import { createClient } from 'npm:@supabase/supabase-js@2';
 
 const CORS = {
@@ -52,6 +53,27 @@ Deno.serve(async (req) => {
 
     const password = typeof body.password === 'string' ? body.password : '';
     if (password.length < 6) return fail(400, 'A senha precisa ter pelo menos 6 caracteres.');
+
+    if (body.action === 'recover') {
+      const { data: r } = await admin.from('roster').select('*').eq('id', String(body.roster_id || '')).maybeSingle();
+      if (!r || !r.user_id) return fail(404, 'Essa pessoa ainda não tem acesso.');
+      if (!(await leads(r.ministry_id))) return fail(403, 'Só um líder pode gerar senha nova.');
+      if (r.user_id === me.id) return fail(400, 'Para trocar a sua senha, use "Trocar senha" na sua conta.');
+      const { data: mate } = await admin.from('members').select('role')
+        .eq('ministry_id', r.ministry_id).eq('user_id', r.user_id).maybeSingle();
+      if (!mate) return fail(404, 'Essa pessoa não está no ministério.');
+      if (mate.role === 'leader') return fail(403, 'A senha de outro líder não pode ser trocada por aqui.');
+      const { data: t } = await admin.auth.admin.getUserById(r.user_id);
+      if (!t.user) return fail(404, 'Essa pessoa ainda não tem acesso.');
+      // volta ao "primeiro acesso": ao entrar com a provisória, o app pede uma senha nova
+      const up = await admin.auth.admin.updateUserById(t.user.id, { password, app_metadata: { first_access: true } });
+      if (up.error) {
+        if (up.error.code === 'weak_password') return fail(400, 'Senha fraca demais. Use outra.');
+        console.error('recover', up.error.code, up.error.message);
+        return fail(500, 'Não foi possível gerar a nova senha.');
+      }
+      return reply(200, { login: (t.user.email || '').replace(LOGIN_DOMAIN, '') });
+    }
 
     if (body.action === 'create' || body.action === 'reset') {
       const { data: r } = await admin.from('roster').select('*').eq('id', String(body.roster_id || '')).maybeSingle();

@@ -2122,6 +2122,52 @@ async function busy(btn, msgEl, fn) {
   finally { btn.disabled = false; btn.textContent = label; }
 }
 
+// esqueceu a senha: o líder gera uma provisória pelo app (sem e-mail) e a pessoa cria outra ao entrar
+function forgotPassword() {
+  const el = document.createElement('div');
+  el.className = 'picker';
+  const ask = 'Oi! Esqueci minha senha do app Cifras do Louvor. Pode gerar uma senha nova pra mim? (Ministério → meu nome → 🔑 Gerar senha nova)';
+  el.innerHTML = `<div class="sheet stack">
+    <div class="row"><strong class="grow">🔑 Esqueci minha senha</strong><button class="icon-btn" data-close aria-label="Fechar">✕</button></div>
+    <p style="margin:0">Peça ao <b>líder do louvor</b> uma senha nova. Ele gera pelo app e te manda.</p>
+    <ol class="muted small" style="margin:0;padding-left:20px">
+      <li>O líder te envia uma <b>senha provisória</b>.</li>
+      <li>Entre aqui com o seu <b>e-mail</b> e essa senha.</li>
+      <li>O app pede para você criar uma <b>senha nova</b>.</li>
+    </ol>
+    <a class="btn primary" href="${whatsUrl(ask)}" target="_blank" rel="noopener" style="text-decoration:none;text-align:center">💬 Pedir ao líder pelo WhatsApp</a>
+    <p class="muted small" style="margin:0">Ainda não fez o primeiro acesso? Entre com o seu <b>nome</b> e a senha que o líder mandou.</p>
+  </div>`;
+  document.body.appendChild(el);
+  el.onclick = e => { if (e.target === el || e.target.closest('[data-close]')) el.remove(); };
+}
+function changePassword() {
+  const el = document.createElement('div');
+  el.className = 'picker';
+  el.innerHTML = `<div class="sheet">
+    <div class="row"><strong class="grow">🔑 Trocar minha senha</strong><button class="icon-btn" data-close aria-label="Fechar">✕</button></div>
+    <form class="stack" id="pwForm">
+      <label class="field">Nova senha<input name="password" type="password" required minlength="6" autocomplete="new-password" placeholder="Pelo menos 6 caracteres"></label>
+      <label class="field">Repita a nova senha<input name="again" type="password" required minlength="6" autocomplete="new-password"></label>
+      <p class="form-msg" id="pwMsg"></p>
+      <button class="btn primary" type="submit">Salvar senha</button>
+    </form>
+  </div>`;
+  document.body.appendChild(el);
+  el.onclick = e => { if (e.target === el || e.target.closest('[data-close]')) el.remove(); };
+  const form = $('#pwForm', el);
+  form.onsubmit = e => {
+    e.preventDefault();
+    const d = Object.fromEntries(new FormData(form));
+    const msg = $('#pwMsg', el);
+    if (d.password !== d.again) { msg.textContent = 'As duas senhas não são iguais.'; msg.classList.add('err'); return; }
+    busy(form.querySelector('[type=submit]'), msg, async () => {
+      await cloudChangePassword(d.password);
+      el.remove(); toast('Senha trocada ✓');
+    });
+  };
+}
+
 function drawAuth(mode) {
   const signup = mode === 'signup';
   view.innerHTML = `
@@ -2136,10 +2182,12 @@ function drawAuth(mode) {
           <p class="form-msg" id="authMsg"></p>
           <button class="btn primary" type="submit">${signup ? 'Criar conta' : 'Entrar'}</button>
         </form>
+        ${signup ? '' : '<button class="link-btn" type="button" id="forgot">🔑 Esqueci minha senha</button>'}
       </div>
       <p class="muted small center">Com a conta você recebe as músicas, os cultos e os avisos do seu ministério.</p>
     </div>`;
   $$('.seg button').forEach(b => { b.onclick = () => drawAuth(b.dataset.m); });
+  $('#forgot')?.addEventListener('click', forgotPassword);
   const form = $('#authForm');
   form.onsubmit = e => {
     e.preventDefault();
@@ -2168,7 +2216,7 @@ function viewFirstAccess() {
       <p class="greet">Olá, <b>${esc(cloud.user.name)}</b>! Falta só completar seu cadastro.</p>
       <div class="card">
         <form id="firstForm" class="stack">
-          <label class="field">Seu e-mail<input name="email" type="email" required autocomplete="email" inputmode="email"></label>
+          <label class="field">Seu e-mail<input name="email" type="email" required autocomplete="email" inputmode="email" value="${esc(/\.invalid$/.test(cloud.user.email || '') ? '' : cloud.user.email || '')}"></label>
           <label class="field">Data de nascimento<input name="birth" type="date" required min="1900-01-01" max="${localDate()}" autocomplete="bday"></label>
           <label class="field">Nova senha<input name="password" type="password" required minlength="6" autocomplete="new-password" placeholder="Pelo menos 6 caracteres"></label>
           <label class="field">Repita a nova senha<input name="again" type="password" required minlength="6" autocomplete="new-password"></label>
@@ -2180,6 +2228,8 @@ function viewFirstAccess() {
       <button class="link-btn" id="logout">Sair da conta</button>
     </div>`;
   const form = $('#firstForm');
+  // senha nova pedida ao líder: a data de nascimento já estava salva
+  cloudMyBirth().then(b => { if (b && !form.elements.birth.value) form.elements.birth.value = b; }).catch(() => {});
   form.onsubmit = e => {
     e.preventDefault();
     const d = Object.fromEntries(new FormData(form));
@@ -2293,12 +2343,14 @@ async function drawMinistry() {
       </div>
       <div class="row">
         <button class="link-btn" id="logout">Sair da conta</button>
+        <button class="link-btn" id="chPw">🔑 Trocar senha</button>
         <span class="grow"></span>
         ${leader ? '' : '<button class="link-btn danger" id="leave">Sair do ministério</button>'}
       </div>
     </div>`;
 
   $('#logout').onclick = async () => { await cloudSignOut(); toast('Você saiu da conta'); viewAccount(); };
+  $('#chPw').onclick = changePassword;
   $('#leave')?.addEventListener('click', async () => {
     if (!confirm(`Sair do ministério ${cloud.ministry.name}?`)) return;
     try { await cloudLeaveMinistry(); viewAccount(); } catch (err) { toast(cloudError(err)); }
@@ -2360,7 +2412,7 @@ async function drawMinistry() {
         const li = e.target.closest('[data-uid]');
         if (!li) return;
         const m = members.find(x => x.user_id === li.dataset.uid);
-        editMember(m, byUser[m.user_id]?.name || m.name);
+        editMember(m, byUser[m.user_id]?.name || m.name, byUser[m.user_id]);
       };
       // quem recebeu a senha provisória e ainda não entrou: dá para reenviar
       cloudPendingAccess().then(ids => ids.forEach(id => {
@@ -2377,12 +2429,15 @@ async function drawMinistry() {
 
 // o líder define a senha provisória; a pessoa troca no primeiro acesso
 function createAccess(r, again = false) {
+  const recover = again === 'recover';
   const el = document.createElement('div');
   el.className = 'picker';
   el.innerHTML = `<div class="sheet">
-    <div class="row"><strong class="grow">${again ? 'Reenviar acesso' : 'Criar acesso'}: ${esc(r.name)}</strong><button class="icon-btn" data-close aria-label="Fechar">✕</button></div>
+    <div class="row"><strong class="grow">${recover ? 'Senha nova' : again ? 'Reenviar acesso' : 'Criar acesso'}: ${esc(r.name)}</strong><button class="icon-btn" data-close aria-label="Fechar">✕</button></div>
     <form class="stack" id="accForm">
-      <p class="muted small" style="margin:0">${esc(r.name)} entra com o nome <b>${esc(loginSlug(r.name))}</b> e esta senha provisória.${again ? ' <b>A senha anterior deixa de funcionar.</b>' : ''} No primeiro acesso, o app pede e-mail, data de nascimento e uma senha nova.</p>
+      <p class="muted small" style="margin:0">${recover
+        ? `${esc(r.name)} entra com o <b>e-mail</b> dele(a) e esta senha provisória. <b>A senha antiga deixa de funcionar.</b> Ao entrar, o app pede para criar uma senha nova.`
+        : `${esc(r.name)} entra com o nome <b>${esc(loginSlug(r.name))}</b> e esta senha provisória.${again ? ' <b>A senha anterior deixa de funcionar.</b>' : ''} No primeiro acesso, o app pede e-mail, data de nascimento e uma senha nova.`}</p>
       <label class="field">Senha provisória<input name="password" required minlength="6" autocomplete="off" autocapitalize="none" placeholder="Pelo menos 6 caracteres"></label>
       <button class="link-btn" type="button" id="suggest">🎲 Sugerir senha</button>
       <p class="form-msg" id="accMsg"></p>
@@ -2402,7 +2457,9 @@ function createAccess(r, again = false) {
     busy(form.querySelector('[type=submit]'), $('#accMsg', el), async () => {
       const { login } = await cloudCreateAccess(r.id, password, again);
       created = true;
-      const text = `Oi, ${r.name}! Seu acesso ao app Cifras do Louvor:\n${location.origin + location.pathname}#/conta\n\nNome: ${login}\nSenha provisória: ${password}\n\nNo primeiro acesso, o app pede seu e-mail, sua data de nascimento e uma senha nova.`;
+      const text = recover
+        ? `Oi, ${r.name}! Sua senha nova do app Cifras do Louvor:\n${location.origin + location.pathname}#/conta\n\nE-mail: ${login}\nSenha provisória: ${password}\n\nAo entrar, o app pede para você criar uma senha nova.`
+        : `Oi, ${r.name}! Seu acesso ao app Cifras do Louvor:\n${location.origin + location.pathname}#/conta\n\nNome: ${login}\nSenha provisória: ${password}\n\nNo primeiro acesso, o app pede seu e-mail, sua data de nascimento e uma senha nova.`;
       form.innerHTML = `<p style="margin:0">✓ ${again ? 'Nova senha criada' : 'Acesso criado'} para <b>${esc(r.name)}</b>.</p>
         <p class="muted small" style="margin:0">Envie agora. Se esquecer, use <b>📤 Reenviar</b> na lista da equipe.</p>
         <button class="btn primary" type="button" id="sendAcc">📤 Enviar para ${esc(r.name)}</button>`;
@@ -2416,7 +2473,7 @@ function createAccess(r, again = false) {
   };
 }
 
-function editMember(m, name) {
+function editMember(m, name, r) {
   const el = document.createElement('div');
   el.className = 'picker';
   el.innerHTML = `<div class="sheet">
@@ -2426,9 +2483,11 @@ function editMember(m, name) {
     <label class="chip check" style="align-self:flex-start"><input type="checkbox" id="isLeader" ${m.role === 'leader' ? 'checked' : ''}> Líder (monta cultos e edita músicas)</label>
     <p class="form-msg" id="memMsg"></p>
     <button class="btn primary" id="memSave">Salvar</button>
+    ${r && m.role !== 'leader' && m.user_id !== cloud.user.id ? `<button class="btn" id="memPw">🔑 Gerar senha nova (esqueceu a senha)</button>` : ''}
   </div>`;
   document.body.appendChild(el);
   el.onclick = e => { if (e.target === el || e.target.closest('[data-close]')) el.remove(); };
+  $('#memPw', el)?.addEventListener('click', () => { el.remove(); createAccess(r, 'recover'); });
   $('#memSave', el).onclick = e => busy(e.target, $('#memMsg', el), async () => {
     const functions = $$('.chips input:checked', el).map(i => i.value);
     const role = $('#isLeader', el).checked ? 'leader' : 'member';
