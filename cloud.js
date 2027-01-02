@@ -125,6 +125,7 @@ async function cloudSignOut() {
   // 'local': sai só deste aparelho; no computador/celular a conta continua aberta
   await cloud.sb.auth.signOut({ scope: 'local' }).catch(() => {});
   cloudForget();
+  window.FaceID?.desligar();
 }
 
 // ---------------------------------------------------------------- ministério

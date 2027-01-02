@@ -683,6 +683,7 @@ function viewMinister() {
     <div class="stack narrow">
       <p class="greet">${hello}${first ? `, <b>${esc(first)}</b>` : ''}!</p>
       ${profileLine()}
+      <face-id></face-id>
       <div id="minBox"></div>
       <div class="card verse" id="verseCard">
         <div class="row"><span class="muted small grow">📖 Versículo do dia</span><button class="link-btn" id="shareVerse" hidden>Compartilhar</button></div>
@@ -1049,6 +1050,7 @@ function viewHome() {
     <div class="stack narrow">
       <p class="greet">${hello}${first ? `, <b>${esc(first)}</b>` : ''}!</p>
       ${profileLine()}
+      <face-id></face-id>
       <div class="card verse" id="verseCard">
         <div class="row"><span class="muted small grow">📖 Versículo do dia</span><button class="link-btn" id="shareVerse" hidden>Compartilhar</button></div>
         <p class="v-text muted">Carregando…</p>
@@ -2518,6 +2520,7 @@ function viewSettings() {
           <select id="acc"><option value="auto">Automático pelo tom</option><option value="sharp">Sempre sustenido (♯)</option><option value="flat">Sempre bemol (♭)</option></select>
         </label>
       </div>
+      <face-id ajustes></face-id>
       ${inMinistry() && cloud.sb ? `<div class="card stack" id="pushBox">
         <h2>🔔 Avisos no celular</h2>
         <p class="muted small" style="margin:0" id="pushTxt">Verificando…</p>
@@ -2631,6 +2634,11 @@ function viewSettings() {
 // ============================================================ início
 applyTheme();
 const cloudOk = cloudInit();
+window.FaceID?.iniciar({
+  app: 'cifras', titulo: 'Cifras do Louvor', frase: 'Músicas, repertórios e escala', icone: 'icon.svg', aviso: toast,
+  sair: async () => { await cloudSignOut(); location.hash = '#/conta'; },
+  logado: () => !!cloud.user, ocupado: () => document.body.classList.contains('stage'),
+});
 route();
 if (cloudOk) {
   cloudRefresh().then(() => {
